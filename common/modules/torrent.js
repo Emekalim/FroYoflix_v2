@@ -1,3 +1,4 @@
+import { canImportTorrent } from '@/modules/library/downloads.js'
 import { files, nowPlaying as media } from '@/components/MediaHandler.svelte'
 import { page } from '@/modules/navigation.js'
 import { settings } from '@/modules/settings.js'
@@ -217,6 +218,10 @@ function setupTorrentClient() {
     IPC.emit('intent', detail)
   })
 
+  client.on('downloadStarted', ({ detail }) => {
+    completedTorrents.update(list => list.filter(torrent => torrent.infoHash !== detail))
+  })
+
   client.on('activity', ({ detail }) => {
     loadedTorrent.update(() => ({ ...detail.current }))
     stagingTorrents.update(() => Array.from(new Map(detail.staging.map(torrent => [torrent.infoHash, torrent])).values()))
@@ -272,7 +277,7 @@ function setupTorrentClient() {
     } else {
       deduplicateTorrents(detail?.infoHash, 'stagingTorrents', 'seedingTorrents', 'completedTorrents')
     }
-    if (ELECTRON && detail?.incomingPath) {
+    if (ELECTRON && detail?.incomingPath && canImportTorrent(detail)) {
       import('@/modules/library/LibraryIngest.js')
         .then(({ ingestTorrentCompletion }) => ingestTorrentCompletion(detail))
         .catch(error => console.error('[Library] Failed to ingest completed torrent:', error))

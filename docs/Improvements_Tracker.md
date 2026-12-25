@@ -9,6 +9,7 @@ This document tracks major feature implementations, architectural improvements, 
 -   **Core Plans:** [Media Extension Plan](archive/MEDIA_EXTENSION_PLAN.md), [TMDB Analysis](archive/TMDB_COMPATIBILITY_ANALYSIS.md)
 -   **Status:** **Phases 1-4 Complete**.
 -   **Key Implementations:**
+    -   **(2026-12-24)** Movie cards now display existing title, artwork, synopsis and runtime immediately. Both layouts share one episode list. If a series request stalls, the panel uses known episode numbers or shows an unavailable message after eight seconds. Later results can still fill in metadata for the same title and season (`common/modals/details/episodeDetails.js:1–43`, `common/modals/details/DetailsModal.svelte:854,1008`). Regression tests live in `common/modals/details/__tests__/episodeDetails.test.mjs:1`.
     -   **Provider Abstraction:** Created unified `MediaProvider` interface and `common/modules/providers` registry to handle AniList, MAL, TMDB, and Trakt side-by-side.
     -   **TMDB Integration:** Implemented `fetchTMDB` in `sections.js` with "Recommended Option C" compatibility strategy (stubbing AniList fields) to prevent UI crashes.
     -   **Title Resolution:** Added `common/modules/resolver` with `AnimeParser`, `TVShowParser`, and `MovieParser` to intelligently route file searches based on naming patterns (e.g., "S01E05" vs "2024").
@@ -69,6 +70,12 @@ This document tracks major feature implementations, architectural improvements, 
 -   **Status:** **In Progress**.
 -   **Plan:** [`docs/plans/librarary_implementation.md`](/Users/nebulark/Documents/Workspace/PersonalProjects/FroYoflix_v2/docs/plans/librarary_implementation.md)
 -   **Current State:**
+    -   ✅ **(2026-12-24)** Provider outages no longer create unmatched records, and stale unmatched downloads are retried. Active downloads appear under Movies or Shows when their name has one catalog match, while their files stay protected (`common/modules/library/incomingMedia.js`, `common/modules/resolver/index.js:77`).
+    -   ✅ **(2026-12-24)** Update Library sorts new Dump movies and episodes by title, release year and episode number. Ambiguous titles stay available for manual matching. Samples and trailers remain in place. A unique source folder can supply late subtitles (`common/modules/library/dumpResolver.js:50`, `common/modules/library/LibraryIngest.js:609,688`).
+    -   ✅ **(2026-12-24)** Empty source folders are pruned after moves. Clean Dump uses the system Trash for folders containing only release extras, after confirmation. A second check protects new arrivals, links, videos, subtitles and unknown files (`electron/src/main/libraryFiles.js:91,124`, `common/routes/library/LibraryPage.svelte:53,156`).
+    -   ✅ **(2026-12-24)** Indexed files and subtitles by item, files by absolute path, and episode ranges by individual episode in `common/modules/library/LibraryRepository.js:353`. Home and Search reuse a sorted catalog (`:799`). Related import records commit together through `common/modules/cache.js:604`. Search initially renders 48 results (`common/routes/library/LibrarySearch.svelte:19`).
+    -   ✅ **(2026-12-24)** Update Library checks path, size and modification time, reconciles sidecars and missing media, and retains watch history (`common/modules/library/LibraryIngest.js:706,810`). Electron skips internal folders and symlinks, bounds file operations and preserves both copies on a name collision (`electron/src/main/libraryFiles.js:5,67`).
+    -   ✅ **(2026-12-24)** Added live streaming and downloading labels and a Streaming search filter. The worker reports a selected streaming file and blocks removal while current (`client/core/webtorrent.js:116,772`). Incoming files require a released, complete torrent before import or manual matching (`common/modules/library/LibraryIngest.js:588,774`).
     -   ✅ Added IndexedDB `library` store support in `common/modules/cache.js` with DB version bump to `2`.
     -   ✅ Added Electron IPC handlers for `library:move`, `library:scan`, `library:exists`, and `library:hash` in `electron/src/main/app.js`.
     -   ✅ Added library repository / ingest / path sanitizer / search state modules under `common/modules/library/`.
@@ -88,11 +95,12 @@ This document tracks major feature implementations, architectural improvements, 
     -   ✅ **(2026-03-21)** Added `computeAllSections(limit)` to `LibraryRepository` — replaces 6 separate `listItems()` calls (6 × O(n) scans) with a single shared scan + version-keyed result cache (O(1) on re-navigation). Cache is invalidated atomically on every `setRaw` write.
     -   ✅ **(2026-03-21)** Added `LibraryLoading.svelte` full-screen overlay — shown immediately on page mount while `computeAllSections` runs in a deferred `setTimeout(0)`, eliminating the ~2 s blank freeze before first paint.
     -   ⚠️ Electron-first delivery: Android-side filesystem integration is still future work.
-    -   ⚠️ Validation is currently limited to targeted unit testing for canonical path generation, subtitle extraction plan generation, and startup state transitions; a fresh live Electron playback check for the new startup overlay and same-session subtitle hydration is still pending.
+    -   ✅ Run `node common/modules/library/__tests__/indexing.test.mjs` from the repository root for temporary-folder scans, IndexedDB rollback, streaming guards, and a 10,000-item traversal check. The test uses fake IndexedDB and simulated torrent and provider events. Verified local playback before sorting and after a restart with a newly moved movie and a selectable subtitle track. A repeat update reported zero changed files in Electron. Same-session subtitle extraction and simultaneous playback of a growing torrent still need a live test.
 -   **Deviations From Original Draft:**
     -   Removed the separate `libraryPath` setting for v1 and anchored the managed library at `torrentPathNew` to reduce migration complexity.
     -   Avoided a transient `libraryManaged` flag by persisting the managed incoming path in torrent cache metadata instead.
-    -   Rebuild now indexes both canonical managed folders and incoming folders so the library can recover from cache loss or manual repair scenarios.
+    -   Update Library supersedes the destructive rebuild. It still discovers the whole root to recover an empty index. An unchanged video skips hashing and provider requests, so same-size edits with an unchanged modification time require a manual match or a timestamp change.
+    -   Only the manual inbox bypasses torrent completion checks. Unknown torrent folders stay in place because a preallocated partial file can already have its final size.
 
 ### 2. Intelligent Bitrate Selection
 **Goal:** Allow users to choose video quality (e.g., 720p) to save bandwidth/CPU.

@@ -32,7 +32,8 @@
   export let completed = false;
   export let disableRescan = false;
 
-  const infoHash = data.infoHash;
+  let infoHash = data.infoHash;
+  $: infoHash = data.infoHash;
 
   function ratioType(ratio, progress) {
     if (
@@ -84,13 +85,29 @@
   function altClick() {
     if (resolvedId && $mediaCache[resolvedId]) viewMedia();
     else if (completed) stage(infoHash, null, infoHash);
-    else if (data.progress === 1) complete(infoHash);
+    else if (!current && data.progress === 1) complete(infoHash);
   }
 
   let options;
   function toggleDropdown() {
     options.classList.toggle("active");
     options.closest(".dropdown").classList.toggle("show");
+  }
+
+  // Delete permanently removes downloaded data, so it takes a second click.
+  let confirmDelete = false;
+  let confirmDeleteTimer;
+  function deleteTorrent() {
+    if (!confirmDelete) {
+      confirmDelete = true;
+      clearTimeout(confirmDeleteTimer);
+      confirmDeleteTimer = setTimeout(() => (confirmDelete = false), 5_000);
+      return;
+    }
+    clearTimeout(confirmDeleteTimer);
+    confirmDelete = false;
+    untrack(infoHash, true);
+    toggleDropdown();
   }
 
   const { reactive, init } = createListener([`react-${infoHash}`]);
@@ -111,6 +128,7 @@
     });
   });
   onDestroy(() => {
+    clearTimeout(confirmDeleteTimer);
     init(false, true);
     _init(false);
   });
@@ -180,7 +198,9 @@
           : "0.0%"}
     </div>
     <div class="p-5 w-150">
-      {completed
+      {current && data.streaming
+        ? data.progress < 1 ? "Streaming while downloading" : "Streaming"
+        : completed
         ? data.incomplete
           ? data.missing_pieces
             ? "Missing Pieces"
@@ -262,30 +282,29 @@
       >
         Play
       </div>
-      <div
-        role="button"
-        class="pointer d-flex align-items-center justify-content-center font-size-16 rounded option details py-5 px-10"
-        aria-label="Untrack Torrent"
-        title="Untrack Torrent"
-        use:click={() => {
-          untrack(infoHash, false);
-          toggleDropdown();
-        }}
-      >
-        Untrack
-      </div>
-      <div
-        role="button"
-        class="pointer d-flex align-items-center justify-content-center font-size-16 rounded option details py-5 px-10 text-danger"
-        aria-label="Delete Torrent"
-        title="Delete Torrent"
-        use:click={() => {
-          untrack(infoHash, true);
-          toggleDropdown();
-        }}
-      >
-        Delete
-      </div>
+      {#if !current}
+        <div
+          role="button"
+          class="pointer d-flex align-items-center justify-content-center font-size-16 rounded option details py-5 px-10"
+          aria-label="Untrack Torrent"
+          title="Untrack Torrent"
+          use:click={() => {
+            untrack(infoHash, false);
+            toggleDropdown();
+          }}
+        >
+          Untrack
+        </div>
+        <div
+          role="button"
+          class="pointer d-flex align-items-center justify-content-center font-size-16 rounded option details py-5 px-10 text-danger"
+          aria-label="Delete Torrent"
+          title="Delete the torrent and its downloaded files"
+          use:click={deleteTorrent}
+        >
+          {confirmDelete ? "Confirm delete" : "Delete"}
+        </div>
+      {/if}
       <div
         role="button"
         class="pointer d-none align-items-center justify-content-center font-size-16 rounded option details py-5 px-10"

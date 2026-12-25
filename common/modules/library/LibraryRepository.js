@@ -1,5 +1,4 @@
-import { cache, caches } from '@/modules/cache.js'
-import { mediaCache } from '@/modules/cache.js'
+import { cache, caches, mediaCache } from '@/modules/cache.js'
 import { getFastHash } from '@/modules/library/fastHash.js'
 import { writable } from 'simple-store-svelte'
 
@@ -85,6 +84,7 @@ export function normalizeLibraryMedia(media, item = null) {
         },
     coverImage: cover,
     bannerImage: media.bannerImage || media.backdropImage || null,
+    seasonYear: media.seasonYear || media.year || media.startDate?.year || Number(media.releaseDate?.slice(0, 4)) || null,
     format: normalizedFormat,
     type: media.type || normalizedFormat,
     source: normalizedSource,
@@ -179,6 +179,10 @@ function comparePreferred(a, b) {
   if (sizeA !== sizeB) return sizeB - sizeA
 
   return Number(b.importedAt || 0) - Number(a.importedAt || 0)
+}
+
+function preferredStatus(file) {
+  return file?.status === 'alternate' ? 'imported' : file?.status || 'missing'
 }
 
 function compareEpisodes(a, b) {
@@ -332,34 +336,101 @@ function toShowItem(repository, items) {
   }
 }
 
+function updateBucket(map, key, id, remove) {
+  if (key == null) return
+  if (remove) {
+    const bucket = map.get(key)
+    bucket?.delete(id)
+    if (!bucket?.size) map.delete(key)
+  } else {
+    if (!map.has(key)) map.set(key, new Set())
+    map.get(key).add(id)
+  }
+}
+
+// Derived from the records themselves, including older imports with incomplete
+// fileIds/subtitleIds arrays. No schema migration or per-item store scan.
+class LibraryIndex {
+  files = new Map()
+  subtitles = new Map()
+  paths = new Map()
+  episodes = new Map()
+  rows = null
+  sections = new Map()
+
+  constructor(store) {
+    this.store = store
+    for (const [key, value] of Object.entries(store.value)) this.update(key, value)
+  }
+
+  update(key, record, remove = false) {
+    if (!record) return
+    if (key.startsWith(TYPE_PREFIX.file)) {
+      updateBucket(this.files, record.itemId, record.fileId, remove)
+      for (const path of [record.absolutePath, record.canonicalPath]) {
+        if (path) updateBucket(this.paths, path, record.fileId, remove)
+      }
+    } else if (key.startsWith(TYPE_PREFIX.subtitle)) {
+      updateBucket(this.subtitles, record.itemId, record.subtitleId, remove)
+    } else if (key.startsWith(TYPE_PREFIX.item)) {
+      for (const episode of getEpisodeNumbers(record)) {
+        const lookup = mediaIdentityKey({ ...record, episode, episodeRange: null })
+        updateBucket(this.episodes, lookup, record.itemId, remove)
+      }
+    } else if (!key.startsWith(TYPE_PREFIX.watch)) return
+    this.rows = null
+    this.sections.clear()
+  }
+}
+
+function matchesQuery(item, query) {
+  return item.canonicalTitle?.toLowerCase().includes(query) ||
+    item.preferredFile?.canonicalPath?.toLowerCase().includes(query) ||
+    item.preferredFile?.absolutePath?.toLowerCase().includes(query)
+}
+
+function recentTime(item) {
+  return Number(item.libraryShow ? item.updatedAt : item.preferredFile?.importedAt || item.updatedAt || 0)
+}
+
 class LibraryRepository {
-  _sectionCache = { version: null, data: null }
+  get index() {
+    if (this._index?.store !== cache.library) this._index = new LibraryIndex(cache.library)
+    return this._index
+  }
 
   store() {
-    return cache.getStore(caches.LIBRARY)
+    return cache.library.value
   }
 
   getRaw(key) {
     return cache.getEntry(caches.LIBRARY, key) || null
   }
 
+  async commit(entries, deletions = []) {
+    const index = this.index
+    const previous = await cache.commitLibrary(entries, deletions)
+    for (const [key, value] of previous) index.update(key, value, true)
+    for (const [key, value] of entries) index.update(key, value)
+    if (!index.rows) bumpLibraryVersionSoon()
+  }
+
   setRaw(key, value) {
-    this._sectionCache = { version: null, data: null }
-    const result = cache.write(caches.LIBRARY, key, value)
-    bumpLibraryVersionSoon()
-    return result
+    return this.commit([[key, value]])
   }
 
   deleteRaw(key) {
-    this._sectionCache = { version: null, data: null }
-    bumpLibraryVersionSoon()
-    return cache.deleteEntry(caches.LIBRARY, key)
+    return this.commit([], [key])
   }
 
   listPrefix(prefix) {
-    return Object.entries(this.store())
-      .filter(([key]) => key.startsWith(prefix))
-      .map(([, value]) => value)
+    const records = this.store()
+    return Object.keys(records).filter(key => key.startsWith(prefix)).map(key => records[key])
+  }
+
+  getFileByPath(path) {
+    const ids = this.index.paths.get(path)
+    return ids ? this.getFile(ids.values().next().value) : null
   }
 
   async upsertItem(item) {
@@ -520,11 +591,11 @@ class LibraryRepository {
   }
 
   getFilesForItem(itemId) {
-    return this.listPrefix(TYPE_PREFIX.file).filter(file => file.itemId === itemId)
+    return Array.from(this.index.files.get(itemId) || [], id => this.getFile(id))
   }
 
   getSubtitlesForItem(itemId) {
-    return this.listPrefix(TYPE_PREFIX.subtitle).filter(subtitle => subtitle.itemId === itemId)
+    return Array.from(this.index.subtitles.get(itemId) || [], id => this.getSubtitle(id))
   }
 
   getItemsByIdentity(identity) {
@@ -548,7 +619,8 @@ class LibraryRepository {
     const item = this.getItem(itemId)
     if (!item) return null
     const preferred = this.choosePreferredFile(itemId)
-    const statusSummary = preferred?.status || (item.fileIds?.length ? 'missing' : item.statusSummary)
+    const statusSummary = preferredStatus(preferred)
+    if (item.preferredFileId === (preferred?.fileId || null) && item.statusSummary === statusSummary) return item
     return this.upsertItem({
       ...item,
       preferredFileId: preferred?.fileId || null,
@@ -560,14 +632,12 @@ class LibraryRepository {
     const item = this.getItem(itemId)
     if (!item) return null
 
-    let preferred = this.choosePreferredFile(itemId)
-    if (!preferred) {
+    if (!this.choosePreferredFile(itemId)) {
       const files = this.getFilesForItem(itemId).sort(comparePreferred)
-      const duplicateOnly = files.length > 0 && files.every(file => file.status === 'duplicate')
-      if (duplicateOnly) {
-        const recovered = { ...files[0], status: 'imported' }
+      const duplicate = files.find(file => file.status === 'duplicate')
+      if (duplicate) {
+        const recovered = { ...duplicate, status: 'imported' }
         await this.upsertFile(recovered)
-        preferred = recovered
       }
     }
 
@@ -597,9 +667,7 @@ class LibraryRepository {
       TYPE_PREFIX.scan
     ]
     const keys = Object.keys(this.store()).filter(key => prefixes.some(prefix => key.startsWith(prefix)))
-    for (const key of keys) {
-      await this.deleteRaw(key)
-    }
+    await this.commit([], keys)
     return keys.length
   }
 
@@ -611,6 +679,29 @@ class LibraryRepository {
     })
     await this.upsertMediaIndex(item, item.itemId)
     await this.syncPreferredFile(item.itemId)
+  }
+
+  async syncSubtitles(file, tracks) {
+    const item = this.getItem(file.itemId)
+    if (!item) return
+    const existing = this.getSubtitlesForItem(file.itemId)
+    const stale = new Set(existing.filter(t => t.fileId === file.fileId).map(t => t.subtitleId))
+    const entries = []
+    const ids = new Set(existing.map(t => t.subtitleId))
+    for (const track of tracks) {
+      const subtitleId = buildSubtitleId({ itemId: file.itemId, absolutePath: track.absolutePath })
+      stale.delete(subtitleId)
+      ids.add(subtitleId)
+      const old = this.getSubtitle(subtitleId)
+      if (old?.fileId === file.fileId && old.size === track.size && old.mtime === track.mtime) continue
+      entries.push([keyFor(TYPE_PREFIX.subtitle, subtitleId), {
+        ...track, subtitleId, fileId: file.fileId, itemId: file.itemId
+      }])
+    }
+    if (!entries.length && !stale.size) return
+    for (const id of stale) ids.delete(id)
+    entries.push([keyFor(TYPE_PREFIX.item, file.itemId), { ...item, subtitleIds: [...ids] }])
+    await this.commit(entries, Array.from(stale, id => keyFor(TYPE_PREFIX.subtitle, id)))
   }
 
   async attachSubtitleToItem(itemId, subtitle) {
@@ -647,13 +738,37 @@ class LibraryRepository {
   }
 
   async recordImportedMedia({ identity, file, subtitles = [] }) {
-    const item = await this.createOrMergeItem(identity, { statusSummary: file.status, mediaSnapshot: identity.mediaSnapshot })
-    await this.attachFileToItem(item, { ...file, itemId: item.itemId })
-    if (file.fastHash) await this.upsertFileIndex(file.fastHash, file.fileId)
-    for (const subtitle of subtitles) {
-      await this.attachSubtitleToItem(item.itemId, { ...subtitle, itemId: item.itemId })
+    const existing = this.getItemsByIdentity(identity)[0]
+    const itemId = existing?.itemId || buildItemId(identity)
+    const attached = { status: 'imported', importedAt: now(), ...file, itemId }
+    const candidates = this.getFilesForItem(itemId).filter(other => other.fileId !== file.fileId)
+    candidates.push(attached)
+    const preferred = candidates.filter(f => !['missing', 'duplicate'].includes(f.status)).sort(comparePreferred)[0]
+    const tracks = subtitles.map(track => ({
+      ...track, itemId, subtitleId: buildSubtitleId({ itemId, absolutePath: track.absolutePath })
+    }))
+    const item = {
+      ...existing, ...identity, itemId,
+      createdAt: existing?.createdAt || now(),
+      updatedAt: now(),
+      fileIds: candidates.map(f => f.fileId),
+      subtitleIds: unique([...(existing?.subtitleIds || []), ...tracks.map(t => t.subtitleId)]),
+      preferredFileId: preferred?.fileId || null,
+      statusSummary: preferredStatus(preferred)
     }
-    return this.getItem(item.itemId)
+    const mediaKey = keyFor(TYPE_PREFIX.mediaIndex, mediaIdentityKey(identity))
+    const entries = [
+      [keyFor(TYPE_PREFIX.item, itemId), item],
+      [keyFor(TYPE_PREFIX.file, file.fileId), attached],
+      [mediaKey, { itemIds: unique([...(this.getRaw(mediaKey)?.itemIds || []), itemId]) }],
+      ...tracks.map(track => [keyFor(TYPE_PREFIX.subtitle, track.subtitleId), track])
+    ]
+    if (file.fastHash) {
+      const hashKey = keyFor(TYPE_PREFIX.fileIndex, file.fastHash)
+      entries.push([hashKey, { fileIds: unique([...(this.getRaw(hashKey)?.fileIds || []), file.fileId]) }])
+    }
+    await this.commit(entries)
+    return item
   }
 
   async recordUnmatchedFile(file) {
@@ -666,6 +781,8 @@ class LibraryRepository {
     const file = this.getFile(fileId)
     if (!file) return null
     if (file.fastHash) await this.removeFileIndex(file.fastHash, file.fileId)
+    if (file.itemId) await this.syncSubtitles(file, [])
+    await this.deleteRaw(keyFor(TYPE_PREFIX.file, file.fileId))
     if (file.itemId) {
       const item = this.getItem(file.itemId)
       if (item) {
@@ -673,110 +790,64 @@ class LibraryRepository {
           ...item,
           fileIds: ensureArray(item.fileIds).filter(id => id !== file.fileId)
         })
-        await this.syncPreferredFile(file.itemId)
+        await this.repairItem(file.itemId)
       }
     }
-    await this.deleteRaw(keyFor(TYPE_PREFIX.file, file.fileId))
     return file
   }
 
-  listShows({ query = '', status, subtitles, watchState, season, sort = 'recent' } = {}) {
-    const queryText = query.trim().toLowerCase()
+  catalog() {
+    const index = this.index
+    if (index.rows) return index.rows
     const groups = new Map()
-    const episodeItems = this.listPrefix(TYPE_PREFIX.item)
-      .filter(item => item.mediaType === 'tv')
-      .map(item => toLibraryItem(this, item))
-      .filter(item => item.preferredFile || item.statusSummary === 'missing')
-
-    for (const item of episodeItems) {
-      const key = buildShowGroupKey(item)
-      const existing = groups.get(key) || []
-      existing.push(item)
-      groups.set(key, existing)
+    const rows = []
+    for (const [key, record] of Object.entries(this.store())) {
+      if (key.startsWith(TYPE_PREFIX.file) && record.status === 'unmatched') {
+        rows.push(toUnmatchedItem(record))
+      }
+      if (!key.startsWith(TYPE_PREFIX.item)) continue
+      const item = toLibraryItem(this, record)
+      if (!item.preferredFile && (item.statusSummary !== 'missing' || !this.index.files.has(item.itemId))) continue
+      if (item.mediaType !== 'tv') {
+        rows.push(item)
+        continue
+      }
+      const group = buildShowGroupKey(item)
+      if (!groups.has(group)) groups.set(group, [])
+      groups.get(group).push(item)
     }
+    for (const episodes of groups.values()) rows.push(toShowItem(this, episodes))
+    index.rows = rows.sort((a, b) => recentTime(b) - recentTime(a))
+    return index.rows
+  }
 
-    let shows = Array.from(groups.values())
-      .map(items => toShowItem(this, items))
-      .filter(Boolean)
-
-    if (status === 'missing') shows = shows.filter(show => show.statusSummary === 'missing' || show.libraryShow?.hasMissingEpisodes)
-    else if (status) shows = shows.filter(show => show.statusSummary === status)
-    if (subtitles) shows = shows.filter(show => show.subtitles.length > 0)
-    if (watchState === 'continue') shows = shows.filter(show => show.watch && !show.watch.completed && (show.watch.percent || 0) > 0)
-    if (watchState === 'completed') shows = shows.filter(show => show.watch?.completed)
-    if (season != null && season !== '') shows = shows.filter(show => !!show.libraryShow?.seasons?.[Number(season)])
-    if (queryText) {
-      shows = shows.filter(show =>
-        show.canonicalTitle?.toLowerCase().includes(queryText) ||
-        show.preferredFile?.canonicalPath?.toLowerCase().includes(queryText) ||
-        show.preferredFile?.absolutePath?.toLowerCase().includes(queryText))
-    }
-
-    shows.sort((a, b) => {
-      if (sort === 'title') return String(a.canonicalTitle || '').localeCompare(String(b.canonicalTitle || ''))
-      if (sort === 'watch') return Number(b.watch?.lastPlayedAt || 0) - Number(a.watch?.lastPlayedAt || 0)
-      return Number(b.preferredFile?.importedAt || b.updatedAt || 0) - Number(a.preferredFile?.importedAt || a.updatedAt || 0)
-    })
-
-    return shows
+  listShows(options = {}) {
+    return this.listItems({ ...options, mediaType: 'tv' })
   }
 
   listItems({ section, query = '', mediaType, status, subtitles, watchState, season, sort = 'recent' } = {}) {
-    if (section === 'shows' || mediaType === 'tv') {
-      return this.listShows({ query, status, subtitles, watchState, season, sort })
-    }
-
-    const queryText = query.trim().toLowerCase()
-    const unmatched = this.listPrefix(TYPE_PREFIX.file)
-      .filter(file => file.status === 'unmatched')
-      .map(toUnmatchedItem)
-    let items = [
-      ...this.listPrefix(TYPE_PREFIX.item).map(item => toLibraryItem(this, item)),
-      ...unmatched
-    ].filter(item => item.preferredFile || item.statusSummary === 'unmatched')
-
-    if (section === 'continue') items = items.filter(item => item.watch && !item.watch.completed && (item.watch.percent || 0) > 0)
-    if (section === 'recent') items = items.filter(item => item.statusSummary === 'imported')
-    if (section === 'incoming') items = items.filter(item => item.statusSummary === 'incoming')
-    if (section === 'unmatched') items = items.filter(item => item.statusSummary === 'unmatched')
-    if (section === 'movies') items = items.filter(item => item.mediaType === 'movie')
-    if (section === 'shows') items = items.filter(item => item.mediaType === 'tv')
-    if (section === 'anime') items = items.filter(item => item.mediaType === 'anime')
-
-    if (mediaType) items = items.filter(item => item.mediaType === mediaType)
-    if (status) items = items.filter(item => item.statusSummary === status || item.preferredFile?.status === status)
-    if (watchState === 'continue') items = items.filter(item => item.watch && !item.watch.completed && (item.watch.percent || 0) > 0)
-    if (watchState === 'completed') items = items.filter(item => item.watch?.completed)
-    if (season != null) items = items.filter(item => Number(item.season || 1) === Number(season))
-
-    const tvEpisodes = items.filter(item => item.mediaType === 'tv')
-    if (tvEpisodes.length > 0) {
-      const nonTvItems = items.filter(item => item.mediaType !== 'tv')
-      const groups = new Map()
-      for (const item of tvEpisodes) {
-        const key = buildShowGroupKey(item)
-        const group = groups.get(key) || []
-        group.push(item)
-        groups.set(key, group)
+    const text = query.trim().toLowerCase()
+    const items = this.catalog().filter(item => {
+      if (mediaType && item.mediaType !== mediaType) return false
+      if (section === 'movies' && item.mediaType !== 'movie') return false
+      if (section === 'shows' && item.mediaType !== 'tv') return false
+      if (section === 'anime' && item.mediaType !== 'anime') return false
+      if (section === 'recent' && item.statusSummary !== 'imported') return false
+      if (section === 'incoming' && item.statusSummary !== 'incoming') return false
+      if (section === 'unmatched' && item.statusSummary !== 'unmatched') return false
+      if (status && item.statusSummary !== status && !(status === 'missing' && item.libraryShow?.hasMissingEpisodes)) return false
+      if (subtitles && !item.subtitles.length) return false
+      if (section === 'continue' || watchState === 'continue') {
+        if (!item.preferredFile || item.watch?.completed || !(item.watch?.percent > 0)) return false
       }
-      const showItems = Array.from(groups.values())
-        .map(groupItems => toShowItem(this, groupItems))
-        .filter(Boolean)
-      items = [...showItems, ...nonTvItems]
-    }
-
-    if (subtitles) items = items.filter(item => (item.subtitles?.length || 0) > 0)
-    if (queryText) items = items.filter(item =>
-      item.canonicalTitle?.toLowerCase().includes(queryText) ||
-      item.preferredFile?.canonicalPath?.toLowerCase().includes(queryText) ||
-      item.preferredFile?.absolutePath?.toLowerCase().includes(queryText))
-
-    items.sort((a, b) => {
-      if (sort === 'title') return String(a.canonicalTitle || '').localeCompare(String(b.canonicalTitle || ''))
-      if (sort === 'watch') return Number(b.watch?.lastPlayedAt || 0) - Number(a.watch?.lastPlayedAt || 0)
-      return Number(b.preferredFile?.importedAt || b.updatedAt || 0) - Number(a.preferredFile?.importedAt || a.updatedAt || 0)
+      if (watchState === 'completed' && !item.watch?.completed) return false
+      if (season != null && season !== '') {
+        if (item.libraryShow ? !item.libraryShow.seasons[Number(season)] : Number(item.season || 1) !== Number(season)) return false
+      }
+      return !text || matchesQuery(item, text) || item.libraryShow?.episodes.some(ep => matchesQuery(ep, text))
     })
-
+    if (sort === 'title') items.sort((a, b) => String(a.canonicalTitle || '').localeCompare(String(b.canonicalTitle || '')))
+    if (sort === 'watch') items.sort((a, b) => Number(b.watch?.lastPlayedAt || 0) - Number(a.watch?.lastPlayedAt || 0))
     return items
   }
 
@@ -785,70 +856,30 @@ class LibraryRepository {
   }
 
   computeAllSections(limit = 20) {
-    const currentVersion = libraryVersion.value
-    if (this._sectionCache.version === currentVersion && this._sectionCache.data) {
-      return this._sectionCache.data
-    }
-
-    const baseItems = this.listPrefix(TYPE_PREFIX.item)
-      .map(item => toLibraryItem(this, item))
-      .filter(Boolean)
-
-    const unmatched = this.listPrefix(TYPE_PREFIX.file)
-      .filter(file => file.status === 'unmatched')
-      .map(toUnmatchedItem)
-
-    const sectionItems = [...baseItems, ...unmatched]
-      .filter(item => item.preferredFile || item.statusSummary === 'unmatched' || item.statusSummary === 'missing')
-
-    const tvEpisodes = baseItems.filter(item => item.mediaType === 'tv')
-    let showItems = []
-    if (tvEpisodes.length > 0) {
-      const groups = new Map()
-      for (const item of tvEpisodes) {
-        const key = buildShowGroupKey(item)
-        const group = groups.get(key) || []
-        group.push(item)
-        groups.set(key, group)
-      }
-      showItems = Array.from(groups.values()).map(g => toShowItem(this, g)).filter(Boolean)
-    }
-
-    const processed = [...showItems, ...sectionItems.filter(item => item.mediaType !== 'tv')]
-    processed.sort((a, b) =>
-      Number(b.preferredFile?.importedAt || b.updatedAt || 0) -
-      Number(a.preferredFile?.importedAt || a.updatedAt || 0)
-    )
-
+    const { sections } = this.index
+    if (sections.has(limit)) return sections.get(limit)
     const data = [
-      { title: 'Continue Watching', section: 'continue', items: processed.filter(i => i.watch && !i.watch.completed && (i.watch.percent || 0) > 0).slice(0, limit) },
-      { title: 'Recently Added',    section: 'recent',   items: processed.filter(i => i.statusSummary === 'imported').slice(0, limit) },
-      { title: 'Movies',            section: 'movies',   items: processed.filter(i => i.mediaType === 'movie').slice(0, limit) },
-      { title: 'Shows',             section: 'shows',    items: showItems.slice(0, limit) },
-      { title: 'Anime',             section: 'anime',    items: processed.filter(i => i.mediaType === 'anime').slice(0, limit) },
-      { title: 'Unmatched Files',   section: 'unmatched',items: unmatched.slice(0, limit) },
-    ].filter(s => s.items.length > 0)
-
-    this._sectionCache = { version: currentVersion, data }
+      ['Continue Watching', 'continue'], ['Recently Added', 'recent'],
+      ['Movies', 'movies'], ['Shows', 'shows'], ['Anime', 'anime'], ['Unmatched Files', 'unmatched']
+    ].map(([title, section]) => ({ title, section, items: this.listSection(section, limit) }))
+      .filter(section => section.items.length)
+    sections.set(limit, data)
     return data
   }
 
   async findPreferredFile({ provider, mediaId, season, episode }) {
-    const lookups = [
-      { provider, mediaId, season, episode }
-    ]
-    if (season == null && episode != null) lookups.push({ provider, mediaId, season: null, episode: null })
-    const items = uniqueByKey(lookups.flatMap(identity => this.getItemsByIdentity(identity).filter(Boolean)), 'itemId')
-    const item = items[0]
-    if (!item) return null
-    const preferred = this.choosePreferredFile(item.itemId)
-    if (!preferred) return null
-    return {
-      item,
-      file: preferred,
-      subtitles: this.getSubtitlesForItem(item.itemId),
-      watch: this.getWatch(item.itemId)
+    const identity = { provider, mediaId, season, episode }
+    const items = this.getItemsByIdentity(identity)
+    if (episode != null) {
+      const matches = this.index.episodes.get(mediaIdentityKey(identity)) || []
+      for (const id of matches) items.push(this.getItem(id))
+      if (season == null) items.push(...this.getItemsByIdentity({ provider, mediaId }))
     }
+    for (const item of uniqueByKey(items, 'itemId')) {
+      const file = this.choosePreferredFile(item.itemId)
+      if (file) return { item, file, subtitles: this.getSubtitlesForItem(item.itemId), watch: this.getWatch(item.itemId) }
+    }
+    return null
   }
 
   async updateWatch({ itemId, positionSec, durationSec, completed = false }) {
@@ -867,10 +898,10 @@ class LibraryRepository {
   }
 
   async markMissing(absolutePath) {
-    const file = this.listPrefix(TYPE_PREFIX.file).find(entry => entry.absolutePath === absolutePath || entry.canonicalPath === absolutePath)
+    const file = this.getFileByPath(absolutePath)
     if (!file) return null
     await this.upsertFile({ ...file, status: 'missing' })
-    if (file.itemId) await this.syncPreferredFile(file.itemId)
+    if (file.itemId) await this.repairItem(file.itemId)
     return this.getFile(file.fileId)
   }
 
@@ -880,7 +911,10 @@ class LibraryRepository {
 
   resolveMediaSnapshot(item) {
     const cached = mediaCache.value[item?.mediaId]
-    return normalizeLibraryMedia(cached || item?.mediaSnapshot || null, item)
+    // TMDB movie and TV identifiers can also coincide with AniList ids.
+    const compatible = cached && (!item?.mediaSnapshot ||
+      (cached.source === item.mediaSnapshot.source && cached.format === item.mediaSnapshot.format))
+    return normalizeLibraryMedia(compatible ? cached : item?.mediaSnapshot || null, item)
   }
 }
 

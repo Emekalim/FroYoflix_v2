@@ -31,8 +31,13 @@ export default class GeneralMatcher extends BaseMatcher {
       // Determine search type
       const searchType = parsed.mediaType === 'tv' ? 'tv' : 'movie'
 
-      // Search TMDB
-      const results = await tmdb.search(parsed.title, { type: searchType })
+      // Search TMDB. A failed request means "try again later", not "no match".
+      let results
+      try {
+        results = await tmdb.search(parsed.title, { type: searchType })
+      } catch (err) {
+        throw Object.assign(err instanceof Error ? err : new Error(String(err)), { retryable: true })
+      }
 
       if (!results || results.length === 0) {
         console.warn(`TMDB: No results for "${parsed.title}" (${searchType})`)
@@ -60,6 +65,7 @@ export default class GeneralMatcher extends BaseMatcher {
       return this.normalizeResult(bestResult, parsed.mediaType)
     } catch (err) {
       console.error('GeneralMatcher.match() error:', err.message)
+      if (err?.retryable) throw err
       return null
     }
   }

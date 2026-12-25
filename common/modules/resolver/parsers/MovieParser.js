@@ -76,16 +76,17 @@ export default class MovieParser extends BaseParser {
     // Remove quality markers
     titleText = titleText.replace(PATTERNS.MOVIE.quality, '')
 
-    // Clean up and extract title
+    // Strip audio layouts before cleanTitle turns AAC5.1 into "AAC5 1".
+    // A trailing digit on the actual title may be a sequel number.
+    titleText = titleText.replace(/\b(?:aac|e?ac3|ddp?|dts(?:[ ._-]?hd)?|truehd|flac)[ ._-]?[12567]\.[01](?:ch)?\b/gi, ' ')
+    titleText = titleText.replace(/\b[57]\.1(?:ch)?\b/gi, ' ')
     titleText = this.cleanTitle(titleText)
 
-    // Remove technical terms that might be left over
-    // e.g. "Tenet x264 AAC5 1" -> "Tenet"
     const techTerms = [
       // Codecs
       /\b(x264|x265|h264|h265|hevc|avc|divx|xvid)\b/gi,
-      // Audio - catch AAC/AC3 followed by potential version numbers
-      /\b(aac[\d\.]*|ac3|dts|dd5\.1|5\.1|7\.1|mp3|flac|wav|dual audio)\b/gi,
+      // Audio
+      /\b(aac\d*|e?ac3|dts|ddp|truehd|mp3|flac|wav|dual audio)\b/gi,
       // Qualities
       /\b(bluray|web-dl|webrip|hdtv|bdrip|brrip|dvdrip|cam|ts|tc|scr)\b/gi,
       // Release groups/junk

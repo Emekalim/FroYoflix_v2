@@ -174,7 +174,7 @@
   async function ensurePosterMedia(item) {
     const media = item?.media || item?.mediaSnapshot
     const mediaId = media?.id || item?.mediaId || item?.itemId
-    if (!mediaId || hydratedMediaIds.has(mediaId)) return
+    if (!mediaId || hydratedMediaIds.has(mediaId) || (hasPoster(media) && !isPlaceholderMedia(media))) return
     hydratedMediaIds.add(mediaId)
 
     if (media) await cache.updateMedia([media])
@@ -190,7 +190,12 @@
         fetched = await recoverTmdbMedia(item)
       }
 
-      if (fetched && item?.itemId) {
+      if (item.libraryShow) {
+        // A grouped card has no durable item of its own. Keep its episodes
+        // together and store the artwork on the lead episode.
+        const episode = item.preferredEpisodeItem
+        if (episode) await libraryRepository.saveMediaSnapshot(episode.itemId, fetched || buildPlaceholderMedia(item, providerId))
+      } else if (fetched && item?.itemId) {
         await libraryRepository.resolveImportedItemMetadata(item.itemId, {
           provider: providerId,
           mediaId: fetched.id,

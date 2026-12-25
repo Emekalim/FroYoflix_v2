@@ -1,7 +1,10 @@
 import { IPC, ELECTRON } from '@/modules/bridge.js'
 import MediaResolver from '@/modules/resolver/MediaResolver.js'
 import { settings } from '@/modules/settings.js'
-import { subRx, videoRx } from '@/modules/util.js'
+import { loadedTorrent, seedingTorrents, stagingTorrents, completedTorrents } from '@/modules/torrent.js'
+import { isExtraVideo, resolveDumpVideo } from '@/modules/library/dumpResolver.js'
+import { canImportTorrent } from '@/modules/library/downloads.js'
+import { subRx, videoRx, subtitleExtensions, videoExtensions } from '@/modules/util.js'
 import libraryRepository, { buildFileId, buildSubtitleId } from '@/modules/library/LibraryRepository.js'
 import { buildCanonicalPaths, getCanonicalTitle } from '@/modules/library/pathSanitizer.js'
 import MovieParser from '@/modules/resolver/parsers/MovieParser.js'
@@ -29,7 +32,7 @@ function dirname(value) {
   const parts = normalized.split(/[\\/]/)
   if (parts.length <= 1) return normalized
   parts.pop()
-  if (/^[A-Za-z]:$/.test(parts[0])) return `${parts[0]}${getSeparator(value)}`
+  if (parts.length === 1 && /^[A-Za-z]:$/.test(parts[0])) return `${parts[0]}${getSeparator(value)}`
   return parts.join(getSeparator(value)) || getSeparator(value)
 }
 
@@ -55,6 +58,12 @@ function getRootRelativePath(value, rootPath = getLibraryRoot()) {
   if (normalizedValue === normalizedRoot) return ''
   if (!normalizedValue.startsWith(`${normalizedRoot}/`)) return null
   return normalizedValue.slice(normalizedRoot.length + 1)
+}
+
+const dumpResolverVersion = 2
+
+function isDumpPath(path, rootPath) {
+  return getRootRelativePath(path, rootPath)?.startsWith('Dump/')
 }
 
 function getManagedBucketName(value, rootPath = getLibraryRoot()) {
@@ -114,6 +123,9 @@ function normalizeStem(value) {
 
 function inferLanguage(name) {
   const lower = String(name || '').toLowerCase()
+  if (/\benglish\b|^\(eng\)/.test(lower)) return 'eng'
+  if (/\bspanish\b/.test(lower)) return 'spa'
+  if (/\bfrench\b/.test(lower)) return 'fre'
   for (const code of ['eng', 'en', 'jpn', 'jp', 'spa', 'es', 'ger', 'de', 'ita', 'fr', 'fre', 'pt', 'por']) {
     if (lower.includes(`.${code}.`) || lower.endsWith(`.${code}`) || lower.includes(`[${code}]`)) return code
   }
@@ -132,12 +144,12 @@ function inferReleaseGroup(name) {
 
 async function scanPath(targetPath, recursive = true) {
   if (!ELECTRON) return []
-  return IPC.invoke('library:scan', { path: targetPath, recursive })
+  return IPC.invoke('library:scan', { path: targetPath, recursive, extensions: [...videoExtensions, ...subtitleExtensions, 'idx'] })
 }
 
-async function movePath(src, dest) {
+async function movePath(src, dest, rootPath) {
   if (!ELECTRON) throw new Error('Library moves are only implemented for Electron in v1')
-  return IPC.invoke('library:move', { src, dest })
+  return IPC.invoke('library:move', { src, dest, rootPath })
 }
 
 async function exists(targetPath) {
@@ -243,24 +255,6 @@ async function writeStoredMetadata(absolutePath, rootPath, identity) {
   return recordPath
 }
 
-async function snapshotIndexedMetadata(rootPath) {
-  const items = libraryRepository.listItems({})
-    .filter(item => item?.provider && item?.provider !== 'local' && item?.mediaId && item?.mediaType && (item?.media || item?.mediaSnapshot) && item?.preferredFile?.absolutePath)
-
-  for (const item of items) {
-    await writeStoredMetadata(item.preferredFile.absolutePath, rootPath, {
-      provider: item.provider,
-      mediaId: item.mediaId,
-      mediaType: item.mediaType,
-      canonicalTitle: item.canonicalTitle,
-      season: item.season ?? null,
-      episode: item.episode ?? null,
-      episodeRange: item.episodeRange || null,
-      mediaSnapshot: item.media || item.mediaSnapshot
-    })
-  }
-}
-
 function getManagedMediaType(filePath, rootPath = getLibraryRoot()) {
   const bucket = getManagedBucketName(filePath, rootPath)
   if (bucket === 'Movies') return 'movie'
@@ -271,7 +265,7 @@ function getManagedMediaType(filePath, rootPath = getLibraryRoot()) {
 
 function inferManagedMovieMedia(videoFile) {
   const folderName = basename(dirname(videoFile.path))
-  const parsed = new MovieParser(folderName || videoFile.name).parse() || new MovieParser(videoFile.name).parse()
+  const parsed = new MovieParser(folderName === 'Movies' ? videoFile.name : folderName || videoFile.name).parse() || new MovieParser(videoFile.name).parse()
   const title = parsed?.title || stem(videoFile.name)
   const year = parsed?.year || null
   return {
@@ -304,7 +298,9 @@ function inferManagedMovieMedia(videoFile) {
 function inferManagedSeriesTitle(videoFile, rootPath, bucketName) {
   const relative = getRootRelativePath(videoFile.path, rootPath)
   const parts = normalizePath(relative || '').split('/').filter(Boolean)
-  if (parts[0] === bucketName && parts[1]) return parts[1]
+  if (parts[0] === bucketName && parts.length > 2) return parts[1]
+  const title = stem(videoFile.name).split(/[ ._-]*(?:s\d{1,2}e|\b\d{1,2}x)\d+/i)[0]
+  if (title) return title.replace(/[._]/g, ' ')
   return stem(videoFile.name)
 }
 
@@ -359,9 +355,13 @@ function inferManagedResolved(videoFile, rootPath) {
     }
   }
 
-  const seasonEpisodeMatch = String(videoFile.name || '').match(/[Ss](\d{1,2})[Ee](\d{1,3})/)
-  const season = seasonEpisodeMatch ? parseInt(seasonEpisodeMatch[1], 10) : 1
-  const episode = seasonEpisodeMatch ? parseInt(seasonEpisodeMatch[2], 10) : 1
+  const name = stem(videoFile.name)
+  const pair = name.match(/S(\d{1,2})E(\d{1,3})(?:-?E(\d{1,3}))?/i) ||
+    name.match(/\b(\d{1,2})x(\d{1,3})\b/i)
+  const folderSeason = basename(dirname(videoFile.path)).match(/^Season[ ._-]*(\d+)$/i)
+  const standalone = name.match(/^(?:E(?:pisode)?[ ._-]*)?(\d{1,3})(?:\b|_)/i)
+  const season = Number(pair?.[1] ?? folderSeason?.[1] ?? 1)
+  const episode = Number(pair?.[2] ?? standalone?.[1] ?? 1)
   const media = inferManagedSeriesMedia(videoFile, rootPath, mediaType)
   const title = inferManagedSeriesTitle(videoFile, rootPath, mediaType === 'tv' ? 'Shows' : 'Anime')
   return {
@@ -374,20 +374,13 @@ function inferManagedResolved(videoFile, rootPath) {
       anime_title: title,
       season_number: season,
       anime_season: season,
-      episode_number: episode
+      episode_number: episode,
+      episodeRange: pair?.[3] ? { first: episode, last: Number(pair[3]) } : null
     },
     mediaType,
     provider: 'local',
     failed: false
   }
-}
-
-function matchSubtitleFiles(videoFile, subtitleFiles) {
-  const videoStem = normalizeStem(videoFile.name)
-  return subtitleFiles.filter(subtitle => {
-    const subtitleStem = normalizeStem(subtitle.name)
-    return subtitleStem === videoStem || subtitleStem.startsWith(videoStem) || videoStem.startsWith(subtitleStem)
-  })
 }
 
 async function buildImportedVideoRecord({ itemId, sourcePath, videoPath, infoHash, sourceKind, name, size, mtime, fastHash, status = 'imported' }) {
@@ -437,8 +430,9 @@ async function indexResolvedVideo(videoFile, result, subtitleFiles, infoHash, ro
     extension: extname(videoFile.name).replace(/^\./, '')
   })
 
+  if (moveFiles && !canMoveSource(videoFile.path, rootPath)) throw new Error('Download is in use or incomplete')
   const movedVideo = moveFiles
-    ? await movePath(videoFile.path, canonical.videoPath)
+    ? await movePath(videoFile.path, canonical.videoPath, rootPath)
     : {
         path: videoFile.path,
         size: videoFile.size || 0,
@@ -455,7 +449,9 @@ async function indexResolvedVideo(videoFile, result, subtitleFiles, infoHash, ro
 
   const identity = {
     provider: result.provider,
-    mediaId: result.media?.id || result.media?.tmdbId || result.media?.externalIds?.tmdb,
+    mediaId: result.provider === 'tmdb'
+      ? result.media.tmdbId || result.media.externalIds?.tmdb || result.media.id
+      : result.media.id,
     mediaType: result.mediaType,
     canonicalTitle: getCanonicalTitle(result.media),
     season: resolvedSeason ?? (result.mediaType === 'movie' ? null : 1),
@@ -476,6 +472,13 @@ async function indexResolvedVideo(videoFile, result, subtitleFiles, infoHash, ro
     fastHash
   })
 
+  const previous = libraryRepository.getFileByPath(movedVideo.path)
+  if (previous) {
+    candidateFile.importedAt = previous.importedAt
+    candidateFile.torrentInfoHash ||= previous.torrentInfoHash
+    candidateFile.sourceKind = previous.sourceKind
+    candidateFile.sourcePath = previous.sourcePath
+  }
   const existingMatches = fastHash ? libraryRepository.getFilesByFastHash(fastHash) : []
   const otherMatches = existingMatches.filter(file =>
     !['unmatched', 'missing'].includes(file?.status) &&
@@ -489,13 +492,16 @@ async function indexResolvedVideo(videoFile, result, subtitleFiles, infoHash, ro
     (item?.fileIds || []).includes(candidateFile.fileId)
   )
 
-  if (otherMatches.some(file => Number(file.size || 0) === Number(candidateFile.size || 0))) {
+  const hasOtherCopy = existingIdentityItems.some(item =>
+    libraryRepository.getFilesForItem(item.itemId).some(file =>
+      file.absolutePath !== candidateFile.absolutePath && !['missing', 'duplicate'].includes(file.status)))
+  if (hasOtherCopy && otherMatches.some(file => Number(file.size || 0) === Number(candidateFile.size || 0))) {
     candidateFile.status = 'duplicate'
-  } else if (existingIdentityItems.length > 0 && !samePhysicalFileAlreadyAttached) {
+  } else if (hasOtherCopy && !samePhysicalFileAlreadyAttached) {
     candidateFile.status = 'alternate'
   }
 
-  const matchedSubtitles = matchSubtitleFiles(videoFile, subtitleFiles)
+  const matchedSubtitles = subtitleFiles
     .filter(subtitle => !usedSubtitlePaths.has(subtitle.path))
   const subtitleRecords = []
   for (const subtitle of matchedSubtitles) {
@@ -510,8 +516,9 @@ async function indexResolvedVideo(videoFile, result, subtitleFiles, infoHash, ro
         subtitleExtension: extname(subtitle.name).replace(/^\./, ''),
         language: inferLanguage(subtitle.name)
       })
+      if (moveFiles && !canMoveSource(subtitle.path, rootPath)) break
       const movedSubtitle = moveFiles
-        ? await movePath(subtitle.path, subtitleTarget.subtitlePath)
+        ? await movePath(subtitle.path, subtitleTarget.subtitlePath, rootPath)
         : {
             path: subtitle.path,
             size: subtitle.size || 0,
@@ -537,22 +544,12 @@ async function indexResolvedVideo(videoFile, result, subtitleFiles, infoHash, ro
     subtitles: subtitleRecords
   })
 
+  if (previous && previous.fileId !== candidateFile.fileId) await libraryRepository.removeFileRecord(previous.fileId)
   if (identity.provider !== 'local') {
     await writeStoredMetadata(movedVideo.path, rootPath, identity)
   }
 
-  for (const subtitle of subtitleRecords) {
-    await libraryRepository.upsertSubtitle({ ...subtitle, itemId: item.itemId })
-  }
-
   return item
-}
-
-async function importResolvedVideo(videoFile, result, subtitleFiles, infoHash, rootPath, sourceKind = 'torrent', usedSubtitlePaths = new Set()) {
-  return indexResolvedVideo(videoFile, result, subtitleFiles, infoHash, rootPath, sourceKind, {
-    moveFiles: true,
-    usedSubtitlePaths
-  })
 }
 
 function mapSelectedMedia(media) {
@@ -563,7 +560,7 @@ function mapSelectedMedia(media) {
   return { provider, mediaType }
 }
 
-async function recordUnmatchedVideo(videoFile, infoHash, sourceKind) {
+async function recordUnmatchedVideo(videoFile, infoHash, sourceKind, rootPath) {
   const fastHash = await libraryRepository.autoAttachFastHash(videoFile.path)
   const fileId = buildFileId({ absolutePath: videoFile.path, size: videoFile.size || 0, fastHash })
   return libraryRepository.recordUnmatchedFile({
@@ -575,6 +572,7 @@ async function recordUnmatchedVideo(videoFile, infoHash, sourceKind) {
     sourceKind,
     torrentInfoHash: infoHash || null,
     status: 'unmatched',
+    ...(isDumpPath(videoFile.path, rootPath) && { dumpResolverVersion }),
     size: videoFile.size || 0,
     mtime: videoFile.mtime || Date.now(),
     fastHash,
@@ -585,238 +583,323 @@ async function recordUnmatchedVideo(videoFile, infoHash, sourceKind) {
   })
 }
 
-async function processScannedFiles(files, { rootPath, infoHash = null, sourceKind = 'manual', moveFiles = false } = {}) {
-  const entries = Array.isArray(files) ? files : []
-  const videos = entries.filter(file => file.type === 'file' && videoRx.test(file.name) && !file.name.startsWith('._') && !isSubtitlePath(file.path))
-  const subtitles = entries.filter(file => file.type === 'file' && subRx.test(file.name) && !file.name.startsWith('._'))
-  if (!videos.length) return []
+// A stopped download can have a full-size sparse file. Only the torrent
+// client knows whether every piece is present and it has released the store.
+function canMoveSource(path, rootPath) {
+  const relative = getRootRelativePath(path, getIncomingRoot(rootPath))
+  if (relative == null) return !isFroyoPath(path)
+  const hash = relative.split('/')[0].toLowerCase()
+  if (hash === 'manual') return true
+  const matches = torrent => torrent?.infoHash?.toLowerCase() === hash
+  if (matches(loadedTorrent.value) || stagingTorrents.value.some(matches) || seedingTorrents.value.some(matches)) return false
+  const completed = completedTorrents.value.find(matches)
+  return completed ? canImportTorrent(completed) : verifiedOrphans.has(hash)
+}
 
-  const results = new Array(videos.length)
-  const unresolved = []
+// Folders the torrent client no longer knows about. Electron confirms that the
+// client has no metadata for the hash and that every file is fully written.
+// The approval only lasts for the ingest pass that requested it.
+const verifiedOrphans = new Set()
+async function verifyOrphan(infoHash, rootPath) {
+  const hash = infoHash.toLowerCase()
+  const matches = torrent => torrent?.infoHash?.toLowerCase() === hash
+  if (hash === 'manual' || matches(loadedTorrent.value) || stagingTorrents.value.some(matches) ||
+      seedingTorrents.value.some(matches) || completedTorrents.value.some(matches)) return false
+  const verified = await IPC.invoke('library:verifyOrphan', { rootPath, infoHash: hash }).catch(() => false)
+  if (verified === true) verifiedOrphans.add(hash)
+  return verified === true
+}
 
-  for (let index = 0; index < videos.length; index++) {
-    const videoFile = videos[index]
-    if (isManagedBucketPath(videoFile.path, rootPath)) {
-      const stored = await readStoredMetadata(videoFile.path, rootPath)
-      let restored = fromStoredMetadata(stored)
-      const expectedType = getManagedMediaType(videoFile.path, rootPath)
-      if (restored && (!expectedType || restored.mediaType === expectedType)) {
-        // If the current filename has an explicit SxxExx season pattern, use it to override
-        // stale stored season (e.g. file was renamed after initial ingest with wrong season)
-        if (restored.mediaType !== 'movie') {
-          const fileName = basename(videoFile.path || videoFile.name)
-          const seasonMatch = fileName.match(/[Ss](\d{1,2})[Ee]\d{1,2}/)
-          if (seasonMatch) {
-            const filenameSeason = parseInt(seasonMatch[1], 10)
-            if (restored.season !== filenameSeason) {
-              restored = { ...restored, season: filenameSeason }
-            }
-          }
-        }
-        results[index] = restored
-        continue
+// Serialize writes from user scans, manual matches and completion events. A
+// rejected scan must not prevent later work from running.
+let pending = Promise.resolve()
+function enqueue(operation) {
+  const result = pending.then(operation)
+  pending = result.catch(() => {})
+  return result
+}
+
+// Match sidecars within their folder by the longest shared filename stem.
+// A season folder can contain thousands of videos and several tracks each.
+function groupSubtitles(files, rootPath, previousSources = []) {
+  const videos = new Map()
+  const singleVideo = new Map()
+  const groups = new Map()
+  const indexes = new Set()
+  for (const file of files) {
+    if (file.type !== 'file') continue
+    if (/\.idx$/i.test(file.name)) indexes.add(file.path.slice(0, -4).toLowerCase())
+    if (!videoRx.test(file.name) || isSubtitlePath(file.path) || file.name.startsWith('._')) continue
+    if (isDumpPath(file.path, rootPath) && isExtraVideo(file)) continue
+    const folder = dirname(file.path)
+    videos.set(joinPath(folder, normalizeStem(file.name)), file.path)
+    singleVideo.set(folder, singleVideo.has(folder) ? null : file.path)
+  }
+  for (const file of previousSources) {
+    const folder = dirname(file.sourcePath)
+    singleVideo.set(folder, singleVideo.has(folder) ? null : file.absolutePath)
+  }
+  for (const file of files) {
+    if (file.type !== 'file' || !subRx.test(file.name) || file.name.startsWith('._')) continue
+    if (isDumpPath(file.path, rootPath) && /\.txt$/i.test(file.name)) continue
+    // VobSub needs both files. Leave the pair together until we can import both.
+    if (/\.sub$/i.test(file.name) && indexes.has(file.path.slice(0, -4).toLowerCase())) continue
+    const parent = dirname(file.path)
+    const folder = /^sub(?:title)?s$/i.test(basename(parent)) ? dirname(parent) : parent
+    const name = normalizeStem(file.name)
+    let video
+    for (let end = name.length; end > 0; end--) {
+      if (/\d/.test(name[end - 1]) && /\d/.test(name[end])) continue
+      video = videos.get(joinPath(folder, name.slice(0, end)))
+      if (video) break
+    }
+    const single = singleVideo.get(folder)
+    if (!video && single && /^(?:english|eng|en|(?:castilian|latinamerican)?spanish|spa|es|french|fre|fr)(?:sdh|forced)?$/i.test(name)) {
+      video = single
+    }
+    if (!video && single && isDumpPath(file.path, rootPath)) {
+      const title = normalizeStem(single).split(/[(\[]?(?:19|20)\d{2}/)[0]
+      if (title.length >= 4 && name.replace(/^\(eng\)/, '').startsWith(title)) video = single
+    }
+    if (!video) continue
+    if (!groups.has(video)) groups.set(video, [])
+    groups.get(video).push(file)
+  }
+  return groups
+}
+
+async function resolveVideo(file, rootPath) {
+  if (isDumpPath(file.path, rootPath)) {
+    const { getProvider } = await import('@/modules/providers/index.js')
+    return resolveDumpVideo(file, getProvider('tmdb'))
+  }
+  const expectedType = getManagedMediaType(file.path, rootPath)
+  if (expectedType) {
+    const restored = fromStoredMetadata(await readStoredMetadata(file.path, rootPath))
+    if (restored?.mediaType === expectedType) {
+      const season = file.name.match(/S(\d{1,2})E\d+/i)
+      if (season && expectedType !== 'movie') restored.season = Number(season[1])
+      return restored
+    }
+  }
+  if (!expectedType) {
+    // Downloads use the same unique-title match as Dump. The generic
+    // resolver cannot score TV episodes above its threshold from search
+    // results alone, so it is only a fallback (for example, anime on AniList).
+    const { getProvider } = await import('@/modules/providers/index.js')
+    let tmdb = null
+    try {
+      tmdb = getProvider('tmdb')
+    } catch (error) {
+      console.warn('[Library] TMDB is unavailable for download matching', error)
+    }
+    const strict = tmdb && await resolveDumpVideo(file, tmdb)
+    if (strict) return strict
+  }
+  const [result] = await MediaResolver.resolveFileMedia([file.name])
+  if (result?.retryable) throw new Error(`Metadata lookup unavailable for ${file.name}`)
+  if (!result?.failed && result?.media && result.provider && result.mediaType &&
+      (!expectedType || result.mediaType === expectedType)) {
+    if (result.mediaType === 'tv') {
+      const pair = file.name.match(/S(\d{1,2})E(\d{1,3})(?:-?E(\d{1,3}))?/i)
+      if (pair) {
+        result.season = Number(pair[1])
+        result.episode = Number(pair[2])
+        if (pair[3]) result.parseObject = { ...result.parseObject, episodeRange: { first: result.episode, last: Number(pair[3]) } }
       }
     }
-    unresolved.push({ index, name: basename(videoFile.path || videoFile.name) })
+    return result
   }
+  return expectedType ? inferManagedResolved(file, rootPath) : null
+}
 
-  if (unresolved.length) {
-    const resolvedResults = await MediaResolver.resolveFileMedia(unresolved.map(entry => entry.name))
-    unresolved.forEach((entry, index) => {
-      results[entry.index] = resolvedResults[index]
-    })
-  }
-
-  const imported = []
-  const usedSubtitlePaths = new Set()
-
-  for (let index = 0; index < videos.length; index++) {
-    const videoFile = videos[index]
-    const resolved = results[index]
-    if (resolved?.failed || !resolved?.media || !resolved?.provider || !resolved?.mediaType) {
-      if (isManagedBucketPath(videoFile.path, rootPath)) {
-        const inferred = inferManagedResolved(videoFile, rootPath)
-        if (inferred) {
-          imported.push(await indexResolvedVideo(videoFile, inferred, subtitles, infoHash, rootPath, sourceKind, {
-            moveFiles,
-            usedSubtitlePaths
-          }))
-          continue
-        }
+// A sidecar can arrive after the original movie was filed. Only reconnect it
+// when one indexed destination still exists for that release folder.
+async function recoverDumpSubtitles(previousSources, subtitles, rootPath) {
+  for (const { absolutePath } of previousSources) {
+    const tracks = subtitles.get(absolutePath) || []
+    for (const track of tracks) {
+      if (!isDumpPath(track.path, rootPath)) continue
+      const language = inferLanguage(track.name)
+      const name = stem(absolutePath) + (language ? '.' + language : '') + extname(track.name)
+      try {
+        const moved = await movePath(track.path, joinPath(dirname(absolutePath), 'Subtitles', name), rootPath)
+        Object.assign(track, moved, { name: basename(moved.path) })
+      } catch (error) {
+        console.warn('[Library] Could not move late subtitle', error)
       }
-      imported.push(await recordUnmatchedVideo(videoFile, infoHash, sourceKind))
+    }
+    if (tracks.length) subtitles.set(absolutePath, tracks.filter(track => !isDumpPath(track.path, rootPath)))
+  }
+}
+
+async function processScannedFiles(files, { rootPath, infoHash = null, sourceKind = 'manual', previousSources = [] }) {
+  const subtitles = groupSubtitles(files, rootPath, previousSources)
+  await recoverDumpSubtitles(previousSources, subtitles, rootPath)
+  const usedSubtitlePaths = new Set()
+  const changed = []
+  const imported = []
+  for (const video of files) {
+    if (video.type !== 'file' || !videoRx.test(video.name) || video.name.startsWith('._') || isSubtitlePath(video.path)) continue
+    const dump = isDumpPath(video.path, rootPath)
+    const existing = libraryRepository.getFileByPath(video.path)
+    if (dump && isExtraVideo(video)) {
+      if (existing?.status === 'unmatched') await libraryRepository.removeFileRecord(existing.fileId)
       continue
     }
-    imported.push(await indexResolvedVideo(videoFile, resolved, subtitles, infoHash, rootPath, sourceKind, {
-      moveFiles,
-      usedSubtitlePaths
-    }))
+    const tracks = subtitles.get(video.path) || []
+    // Outside Dump, an unmatched file may only have hit a provider outage. Dump
+    // files are retried when dumpResolverVersion changes instead.
+    const retryMatch = !dump && existing?.status === 'unmatched'
+    if (existing && !retryMatch && (!dump || existing.dumpResolverVersion === dumpResolverVersion) && existing.status !== 'missing' && existing.size === video.size && existing.mtime === video.mtime &&
+        (!existing.itemId || libraryRepository.getItem(existing.itemId))) {
+      if (existing.itemId && (tracks.length || libraryRepository.getSubtitlesForItem(existing.itemId).length)) {
+        await libraryRepository.syncSubtitles(existing, tracks.map(track => ({
+          absolutePath: track.path, size: track.size, mtime: track.mtime,
+          language: inferLanguage(track.name), format: extname(track.name).slice(1)
+        })))
+      }
+      continue
+    }
+    changed.push({ video, tracks, existing })
   }
 
+  // Bound provider work and keep commits ordered for alternate files and sidecars.
+  for (let start = 0; start < changed.length; start += 4) {
+    const batch = changed.slice(start, start + 4)
+    const results = await Promise.allSettled(batch.map(({ video }) => resolveVideo(video, rootPath)))
+    for (const [index, { video, tracks, existing }] of batch.entries()) {
+      if (!canMoveSource(video.path, rootPath)) continue
+      const resolution = results[index]
+      if (resolution.status === 'rejected') {
+        console.warn('[Library] Could not resolve video, will retry', resolution.reason)
+        continue
+      }
+      if (!resolution.value) {
+        if (existing?.itemId && isDumpPath(video.path, rootPath)) continue
+        const unmatched = await recordUnmatchedVideo(video, infoHash, sourceKind, rootPath)
+        if (existing && existing.fileId !== unmatched.fileId) await libraryRepository.removeFileRecord(existing.fileId)
+        imported.push(unmatched)
+        continue
+      }
+      const item = await indexResolvedVideo(video, resolution.value, tracks, infoHash, rootPath, sourceKind, {
+        moveFiles: !isManagedBucketPath(video.path, rootPath), usedSubtitlePaths
+      })
+      if (existing && !item.fileIds.includes(existing.fileId)) await libraryRepository.removeFileRecord(existing.fileId)
+      imported.push(item)
+    }
+  }
   return imported
 }
 
-export async function ingestDirectory({ infoHash, incomingPath, sourceKind = 'torrent' }) {
-  if (!ELECTRON) return []
-  const rootPath = getLibraryRoot()
-  if (!rootPath || !incomingPath || !(await exists(incomingPath))) return []
+async function ingestIncoming({ infoHash, incomingPath, sourceKind = 'torrent' }, rootPath) {
+  if (!ELECTRON || !rootPath || !incomingPath || !infoHash) return []
+  if (!/^[a-z0-9]+$/i.test(infoHash)) return []
+  if (normalizePath(incomingPath) !== normalizePath(getManagedIncomingPath(infoHash, rootPath))) return []
+  if (!(await exists(incomingPath))) return []
+  if (!canMoveSource(incomingPath, rootPath) && !(await verifyOrphan(infoHash, rootPath))) return []
   try {
-    const files = await scanPath(incomingPath, true)
-    const videos = files.filter(file => videoRx.test(file.name) && !file.name.startsWith('._'))
-    const subtitles = files.filter(file => subRx.test(file.name) && !file.name.startsWith('._'))
-    if (!videos.length) return []
-    const results = await MediaResolver.resolveFileMedia(videos.map(file => file.name))
-    const imported = []
-    const usedSubtitlePaths = new Set()
-    for (let index = 0; index < videos.length; index++) {
-      const videoFile = videos[index]
-      const resolved = results[index]
-      if (resolved?.failed || !resolved?.media || !resolved?.provider || !resolved?.mediaType) {
-        imported.push(await recordUnmatchedVideo(videoFile, infoHash, sourceKind))
-        continue
-      }
-      imported.push(await importResolvedVideo(videoFile, resolved, subtitles, infoHash, rootPath, sourceKind, usedSubtitlePaths))
-    }
-    await libraryRepository.setScanState(rootPath, {
-      lastScanAt: Date.now(),
-      lastFullScanAt: Date.now(),
-      scannerVersion: 1,
-      status: 'idle'
-    })
-    await libraryRepository.repairLibraryItems()
-    return imported
-  } catch (err) {
-    console.error('[Library] ingestDirectory failed:', err)
-    await libraryRepository.setScanState(rootPath, { status: 'error', error: err.message })
-    return []
+    return await processScannedFiles(await scanPath(incomingPath), { rootPath, infoHash, sourceKind })
+  } finally {
+    verifiedOrphans.delete(infoHash.toLowerCase())
   }
+}
+
+export function ingestDirectory(options) {
+  return enqueue(() => ingestIncoming(options, getLibraryRoot()))
 }
 
 export async function ingestTorrentCompletion(detail) {
-  const incomingPath = detail?.incomingPath || getManagedIncomingPath(detail?.infoHash)
-  return ingestDirectory({ infoHash: detail?.infoHash, incomingPath, sourceKind: 'torrent' })
+  if (!canImportTorrent(detail)) return []
+  return ingestDirectory({
+    infoHash: detail.infoHash,
+    incomingPath: detail.incomingPath || getManagedIncomingPath(detail.infoHash)
+  })
 }
 
-export async function rebuildLibrary() {
+async function scanIncoming(rootPath, skipInfoHashes = []) {
+  const incomingRoot = getIncomingRoot(rootPath)
+  const items = []
+  const summary = { scanned: 0, ingested: 0, imported: 0, unmatched: 0 }
+  if (!ELECTRON || !rootPath || !(await exists(incomingRoot))) return { items, summary }
+  const skip = new Set(skipInfoHashes.filter(Boolean).map(hash => hash.toLowerCase()))
+  for (const entry of await scanPath(incomingRoot, false)) {
+    if (entry.type !== 'directory') continue
+    summary.scanned++
+    const infoHash = basename(entry.path)
+    if (skip.has(infoHash.toLowerCase())) continue
+    const result = await ingestIncoming({
+      infoHash, incomingPath: entry.path, sourceKind: infoHash === 'manual' ? 'manual' : 'torrent'
+    }, rootPath)
+    if (result.length) summary.ingested++
+    for (const item of result) {
+      items.push(item)
+      if (item.status === 'unmatched') summary.unmatched++
+      else summary.imported++
+    }
+  }
+  return { items, summary }
+}
+
+export function refreshIncoming({ skipInfoHashes = [] } = {}) {
+  return enqueue(async () => (await scanIncoming(getLibraryRoot(), skipInfoHashes)).summary)
+}
+
+async function updateLibrary() {
   const rootPath = getLibraryRoot()
   if (!rootPath || !ELECTRON) return []
   try {
-    const imported = []
-    const managedRoots = ['Movies', 'Shows', 'Anime']
-    await snapshotIndexedMetadata(rootPath)
-    await libraryRepository.clearForRebuild()
-    const rootEntries = await scanPath(rootPath, false)
-
-    imported.push(...(await processScannedFiles(rootEntries, {
-      rootPath,
-      sourceKind: 'manual',
-      moveFiles: true
-    })))
-
-    for (const entry of rootEntries.filter(file => file.type === 'directory' && managedRoots.includes(file.name))) {
-      const files = await scanPath(entry.path, true)
-      if (!files.length) continue
-      imported.push(...(await processScannedFiles(files, {
-        rootPath,
-        sourceKind: 'manual',
-        moveFiles: false
-      })))
+    // Finish discovery before reconciling missing paths. Unreadable roots must
+    // never invalidate an otherwise usable offline index.
+    const files = await scanPath(rootPath)
+    const seen = new Set(files.map(file => file.path))
+    const previous = libraryRepository.listPrefix('file:').filter(file =>
+      file.absolutePath && !isFroyoPath(file.absolutePath) && getRootRelativePath(file.absolutePath, rootPath) != null)
+    const previousSources = previous.filter(file => isDumpPath(file.sourcePath, rootPath) &&
+      isManagedBucketPath(file.absolutePath, rootPath) && file.itemId && seen.has(file.absolutePath))
+    const imported = await processScannedFiles(files, { rootPath, previousSources })
+    for (const file of previous) {
+      if (file.status !== 'missing' && !seen.has(file.absolutePath)) await libraryRepository.markMissing(file.absolutePath)
     }
-
-    for (const entry of rootEntries.filter(file => file.type === 'directory' && file.name !== '.froyo' && !managedRoots.includes(file.name))) {
-      const files = await scanPath(entry.path, true)
-      if (!files.length || isFroyoPath(entry.path)) continue
-      imported.push(...(await processScannedFiles(files, {
-        rootPath,
-        sourceKind: 'manual',
-        moveFiles: !isManagedBucketPath(entry.path, rootPath)
-      })))
-    }
-
-    const incomingRoot = getIncomingRoot(rootPath)
-    if (await exists(incomingRoot)) {
-      const folders = await scanPath(incomingRoot, false)
-      for (const entry of folders.filter(file => file.type === 'directory')) {
-        imported.push(...(await ingestDirectory({
-          infoHash: basename(entry.path),
-          incomingPath: entry.path,
-          sourceKind: containsSegment(entry.path, 'manual') ? 'manual' : 'torrent'
-        })))
-      }
-    }
-
+    const incoming = await scanIncoming(rootPath)
+    await IPC.invoke('library:cleanDump', { rootPath, extras: false })
+      .catch(error => console.warn('[Library] Empty folder cleanup failed', error))
+    const time = Date.now()
     await libraryRepository.setScanState(rootPath, {
-      lastScanAt: Date.now(),
-      lastFullScanAt: Date.now(),
-      scannerVersion: 1,
-      status: 'idle'
+      lastScanAt: time, lastFullScanAt: time, scannerVersion: 2, status: 'idle', error: null
     })
-    await libraryRepository.repairLibraryItems()
-    return imported
-  } catch (err) {
-    console.error('[Library] Rebuild failed:', err)
-    await libraryRepository.setScanState(rootPath, { status: 'error', error: err.message })
-    throw err
+    return imported.concat(incoming.items)
+  } catch (error) {
+    await libraryRepository.setScanState(rootPath, { status: 'error', error: error.message })
+    throw error
   }
 }
 
-export async function refreshIncoming({ skipInfoHashes = [] } = {}) {
-  if (!ELECTRON) return { scanned: 0, ingested: 0, imported: 0, unmatched: 0 }
+export function cleanDumpFolders() {
   const rootPath = getLibraryRoot()
-  if (!rootPath) return { scanned: 0, ingested: 0, imported: 0, unmatched: 0 }
-
-  const incomingRoot = getIncomingRoot(rootPath)
-  if (!(await exists(incomingRoot))) return { scanned: 0, ingested: 0, imported: 0, unmatched: 0 }
-
-  const skip = new Set((skipInfoHashes || []).filter(Boolean))
-  const entries = (await scanPath(incomingRoot, false))
-    .filter(entry => entry.type === 'directory')
-  const targets = entries.filter(entry => !skip.has(basename(entry.path)))
-
-  let imported = 0
-  let unmatched = 0
-  let ingested = 0
-
-  for (const entry of targets) {
-    const infoHash = basename(entry.path)
-    const result = await ingestDirectory({
-      infoHash,
-      incomingPath: entry.path,
-      sourceKind: containsSegment(entry.path, 'manual') ? 'manual' : 'torrent'
-    })
-    if (result.length > 0) ingested++
-    for (const item of result) {
-      const status = item?.statusSummary || item?.status
-      if (status === 'unmatched') unmatched++
-      else imported++
-    }
-  }
-
-  return { scanned: entries.length, ingested, imported, unmatched }
+  return enqueue(() => IPC.invoke('library:cleanDump', { rootPath, extras: true }))
 }
 
-export async function sweepOrphanedFiles() {
-  if (!ELECTRON) return { checked: 0, missing: 0 }
-  const rootPath = getLibraryRoot()
-  if (!rootPath) return { checked: 0, missing: 0 }
+export function rebuildLibrary() {
+  return enqueue(updateLibrary)
+}
 
-  const files = libraryRepository.listPrefix('file:').filter(file => file.status === 'imported' && file.absolutePath)
-  let missing = 0
-
-  for (const file of files) {
-    try {
-      const found = await exists(file.absolutePath)
-      if (!found) {
-        await libraryRepository.upsertFile({ ...file, status: 'missing' })
-        if (file.itemId) await libraryRepository.syncPreferredFile(file.itemId)
-        missing++
-      }
-    } catch {
-      // skip unreadable entries
+export function sweepOrphanedFiles() {
+  return enqueue(async () => {
+    const rootPath = getLibraryRoot()
+    if (!ELECTRON || !rootPath || !(await exists(rootPath))) return { checked: 0, missing: 0 }
+    const paths = libraryRepository.listPrefix('file:')
+      .filter(file => ['imported', 'alternate'].includes(file.status) && file.absolutePath &&
+        getRootRelativePath(file.absolutePath, rootPath) != null && !isFroyoPath(file.absolutePath))
+      .map(file => file.absolutePath)
+    let missing = 0
+    for (let offset = 0; offset < paths.length; offset += 512) {
+      const absent = await IPC.invoke('library:missing', paths.slice(offset, offset + 512))
+      for (const path of absent) await libraryRepository.markMissing(path)
+      missing += absent.length
     }
-  }
-
-  return { checked: files.length, missing }
+    return { checked: paths.length, missing }
+  })
 }
 
 export async function importManualIncoming() {
@@ -827,19 +910,37 @@ export async function importManualIncoming() {
   })
 }
 
-export async function applyManualMatch(fileOrItem, media) {
+export function applyManualMatch(fileOrItem, media) {
+  return enqueue(async () => {
+    const candidate = fileOrItem?.preferredFile || fileOrItem
+    const path = typeof candidate === 'string' ? libraryRepository.getFile(candidate)?.absolutePath : candidate?.absolutePath
+    const rootPath = getLibraryRoot()
+    const relative = path && rootPath ? getRootRelativePath(path, getIncomingRoot(rootPath)) : null
+    const hash = relative?.split('/')[0]
+    if (hash && !canMoveSource(path, rootPath)) await verifyOrphan(hash, rootPath)
+    try {
+      return await matchFile(fileOrItem, media)
+    } finally {
+      if (hash) verifiedOrphans.delete(hash.toLowerCase())
+    }
+  })
+}
+
+async function matchFile(fileOrItem, media) {
   if (!ELECTRON) throw new Error('Manual library matching is only implemented for Electron in v1')
   const candidate = fileOrItem?.preferredFile || fileOrItem
   const file = typeof candidate === 'string' ? libraryRepository.getFile(candidate) : candidate
   if (!file?.absolutePath) throw new Error('No unmatched file available to match')
+  if (!canMoveSource(file.absolutePath, getLibraryRoot())) throw new Error('Download is in use or incomplete')
   if (!media?.id) throw new Error('No media selection was provided')
 
   const resolved = (await MediaResolver.resolveFileMedia([basename(file.absolutePath)]))?.[0] || {}
   const { provider, mediaType } = mapSelectedMedia(media)
   const season = mediaType === 'movie' ? null : (resolved?.season || resolved?.parseObject?.season || 1)
   const episode = mediaType === 'movie' ? 1 : (resolved?.episode || resolved?.parseObject?.episode || resolved?.parseObject?.episode_number || 1)
-  const subtitles = (await scanPath(dirname(file.absolutePath), false))
-    .filter(entry => entry.type === 'file' && subRx.test(entry.name) && !entry.name.startsWith('._'))
+  const rootPath = getLibraryRoot()
+  const siblings = await scanPath(dirname(file.absolutePath), false)
+  const subtitles = groupSubtitles(siblings, rootPath).get(file.absolutePath) || []
 
   const result = {
     media,
@@ -858,12 +959,12 @@ export async function applyManualMatch(fileOrItem, media) {
     failed: false
   }
 
-  const item = await importResolvedVideo({
+  const item = await indexResolvedVideo({
     ...file,
     name: basename(file.absolutePath),
     path: file.absolutePath
-  }, result, subtitles, file.torrentInfoHash, getLibraryRoot(), file.sourceKind || 'manual')
+  }, result, subtitles, file.torrentInfoHash, rootPath, file.sourceKind || 'manual')
 
-  await libraryRepository.removeFileRecord(file.fileId)
+  if (!item.fileIds.includes(file.fileId)) await libraryRepository.removeFileRecord(file.fileId)
   return libraryRepository.repairItem(item.itemId)
 }

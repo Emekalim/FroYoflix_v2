@@ -74,29 +74,19 @@ export class TitleResolver {
     allParses.sort((a, b) => b.confidence - a.confidence)
     console.log(`  [Resolver] Sorted parsers by confidence`)
 
-    // Step 2: Try matchers with high confidence threshold (>80%)
-    console.log(`  [Resolver] Step 1: Trying high confidence threshold (>80%)`)
-    const highConfResult = await this.tryMatchers(allParses, 80)
-    if (highConfResult) {
-      console.log(`  [Resolver] ✓ Found high confidence match!`)
-      return highConfResult
+    // Steps 2-4: Score each parse once, then accept the first parse at the
+    // highest threshold it meets (>80%, >70%, >60%).
+    const { matches, error } = await this.scoreMatches(allParses)
+    for (const threshold of [80, 70, 60]) {
+      const match = matches.find(candidate => candidate.matchScore >= threshold)
+      if (match) {
+        console.log(`  [Resolver] ✓ Found match at ${threshold}% threshold`)
+        return match
+      }
     }
 
-    // Step 3: Try matchers with medium confidence threshold (>70%)
-    console.log(`  [Resolver] Step 2: Trying medium confidence threshold (>70%)`)
-    const mediumConfResult = await this.tryMatchers(allParses, 70)
-    if (mediumConfResult) {
-      console.log(`  [Resolver] ✓ Found medium confidence match!`)
-      return mediumConfResult
-    }
-
-    // Step 4: Try matchers with low confidence threshold (>60%)
-    console.log(`  [Resolver] Step 3: Trying low confidence threshold (>60%)`)
-    const lowConfResult = await this.tryMatchers(allParses, 60)
-    if (lowConfResult) {
-      console.log(`  [Resolver] ⚠ Found low confidence match (manual verification recommended)`)
-      return lowConfResult
-    }
+    // A provider outage is not evidence that the title is unknown.
+    if (error) throw Object.assign(new Error(`Lookup failed for ${filename}: ${error.message}`), { retryable: true, cause: error })
 
     // Step 5: All matchers failed - return best parse with user prompt flag
     console.log(`  [Resolver] ✗ All matchers failed, flagging for user input`)
@@ -118,45 +108,39 @@ export class TitleResolver {
   }
 
   /**
-   * Try all parsed results with matchers at given confidence threshold
-   * @param {Array} allParses - All parsed results with confidence
-   * @param {number} threshold - Minimum matcher score threshold (0-100)
-   * @returns {Promise<ResolverResult|null>}
+   * Run each parser's matcher once.
+   * @param {Array} allParses - All parsed results, highest confidence first
+   * @returns {Promise<{ matches: ResolverResult[], error: Error | null }>}
    * @private
    */
-  async tryMatchers(allParses, threshold) {
+  async scoreMatches(allParses) {
+    const matches = []
+    let error = null
     for (const { parsed } of allParses) {
-      try {
-        const matcher = this.matchers[parsed.mediaType]
-        if (!matcher) {
-          console.warn(`    [Matcher] No matcher for ${parsed.mediaType}`)
-          continue
-        }
-
-        console.log(`    [Matcher] Trying ${parsed.mediaType} for: ${parsed.title}`)
-        const media = await matcher.match(parsed)
-
-        if (media) {
-          const matchScore = matcher.calculateScore(parsed, media)
-          console.log(`    [Matcher] Score: ${matchScore}`)
-
-          if (matchScore >= threshold) {
-            return {
-              parsed,
-              media,
-              provider: this.getProviderForType(parsed.mediaType),
-              matchScore,
-              confidence: this.getConfidenceLevel(matchScore),
-            }
-          }
-        }
-      } catch (err) {
-        console.warn(`    [Matcher] Error for ${parsed.mediaType}: ${err.message}`)
+      const matcher = this.matchers[parsed.mediaType]
+      if (!matcher) {
+        console.warn(`    [Matcher] No matcher for ${parsed.mediaType}`)
         continue
       }
+      try {
+        console.log(`    [Matcher] Trying ${parsed.mediaType} for: ${parsed.title}`)
+        const media = await matcher.match(parsed)
+        if (!media) continue
+        const matchScore = matcher.calculateScore(parsed, media)
+        console.log(`    [Matcher] Score: ${matchScore}`)
+        matches.push({
+          parsed,
+          media,
+          provider: this.getProviderForType(parsed.mediaType),
+          matchScore,
+          confidence: this.getConfidenceLevel(matchScore),
+        })
+      } catch (err) {
+        console.warn(`    [Matcher] Error for ${parsed.mediaType}: ${err.message}`)
+        if (err?.retryable) error ||= err
+      }
     }
-
-    return null
+    return { matches, error }
   }
 
   /**

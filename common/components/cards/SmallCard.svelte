@@ -24,13 +24,18 @@
   export let variables = null;
   let _variables = variables;
 
-  let media;
-  $: if (data && !media) media = mediaCache.value[data?.id];
-  mediaCache.subscribe((value) => {
-    const nextMedia = value?.[data?.id];
-    if (nextMedia && JSON.stringify(nextMedia) !== JSON.stringify(media))
-      media = nextMedia;
-  });
+  // Offline library cards already have a provider-specific snapshot. The
+  // shared cache may be empty or hold another provider's title at the same ID.
+  let media = data;
+  if (!variables?.library) {
+    const unsubscribe = mediaCache.subscribe((value) => {
+      const nextMedia = value?.[data?.id];
+      if (nextMedia && JSON.stringify(nextMedia) !== JSON.stringify(media))
+        media = nextMedia;
+    });
+    onDestroy(unsubscribe);
+  }
+  $: if (variables?.library) media = data;
   function viewMedia() {
     if (_variables?.fileEdit) _variables.fileEdit(media);
     else modal.open(modal.ANIME_DETAILS, media);
@@ -275,7 +280,7 @@
     >
       <div class="d-flex align-items-center pr-5">
         <CalendarDays class="pr-5" size="2.6rem" />
-        {#await ((media.seasonYear || media.status === "NOT_YET_RELEASED") && media) || getKitsuMappings(media.id) then details}
+        {#await ((variables?.library || media.seasonYear || media.status === "NOT_YET_RELEASED") && media) || getKitsuMappings(media.id) then details}
           {@const attributes = details?.included?.[0]?.attributes}
           <span class="line-height-1"
             >{details.seasonYear ||

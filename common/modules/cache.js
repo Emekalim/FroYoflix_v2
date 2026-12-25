@@ -416,7 +416,7 @@ class Cache {
     const cacheTypes = [
       { key: caches.MEDIA_CACHE, writable: (data) => mediaCache = writable(deepClone(data)) },
       { key: caches.GENERAL, writable: (data) => this.general = writable({ ...generalDefaults, ...deepClone(data) }) },
-      { key: caches.LIBRARY, writable: (data) => this.library = writable(deepClone(data)) },
+      { key: caches.LIBRARY, writable: (data) => this.library = writable(data) },
       { key: caches.QUERIES, writable: (data) => this.queries = writable({ ...queryDefaults, ...deepClone(data) }) },
       { key: caches.MAPPINGS, writable: (data) => this.mappings = writable(deepClone(data)) },
       { key: caches.USER_LISTS, writable: (data) => this.user_lists = writable(deepClone(data)) },
@@ -460,7 +460,9 @@ class Cache {
     }
     cacheTypes.forEach(({ key, writable }) => writable(cacheMap.get(key.key)))
 
-    this.subscribers = cacheTypes.map(({ key }) => {
+    // The library commits explicit key changes. Diffing its entire store on each
+    // file, subtitle or playback update would make a bulk import quadratic.
+    this.subscribers = cacheTypes.filter(({ key }) => key !== caches.LIBRARY).map(({ key }) => {
       const batchWriter = getBatchWriter(this.cacheID)
       return (key.key === caches.MEDIA_CACHE.key ? mediaCache : this[key.key]).subscribe(value => {
         const inMem = cacheMap.get(key.key) || {}
@@ -597,6 +599,27 @@ class Cache {
    */
   read(cache, key) {
     return get(this.cacheID, cache, key)
+  }
+
+  async commitLibrary(entries, deletions = []) {
+    const database = await open(this.cacheID)
+    const transaction = database.transaction(caches.LIBRARY.key, 'readwrite')
+    const store = transaction.objectStore(caches.LIBRARY.key)
+    try {
+      for (const key of deletions) store.delete(key)
+      for (const [key, value] of entries) store.put({ key, value })
+    } catch (error) {
+      transaction.abort()
+      throw error
+    }
+    await waitForTransaction(transaction)
+    const previous = [...deletions, ...entries.map(([key]) => key)].map(key => [key, this.library.value[key]])
+    this.library.update(records => {
+      for (const key of deletions) delete records[key]
+      for (const [key, value] of entries) records[key] = value
+      return records
+    })
+    return previous
   }
 
   /**
