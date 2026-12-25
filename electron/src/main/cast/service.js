@@ -701,7 +701,7 @@ export class CastSenderService {
       if (Number.isFinite(payload.startTime) && payload.startTime > 0) loadOptions.currentTime = payload.startTime
       if (tracks.length) loadOptions.activeTrackIds = [1]
 
-      await new Promise((resolve, reject) => {
+      const loadStatus = await new Promise((resolve, reject) => {
         const onAbort = () => reject(signal.reason)
         signal.addEventListener('abort', onAbort, { once: true })
         player.load(media, loadOptions, (error, status) => {
@@ -711,6 +711,10 @@ export class CastSenderService {
         })
       })
       signal.throwIfAborted()
+
+      if (loadStatus?.mediaSessionId != null && this.player === player && player.media && !player.media.currentSession) {
+        player.media.currentSession = loadStatus
+      }
 
       this.activeMediaLoad?.abort()
       this.activeMediaLoad = load
@@ -733,6 +737,14 @@ export class CastSenderService {
     }
   }
 
+  async ensureMediaSession () {
+    if (this.player?.media?.currentSession?.mediaSessionId != null) return
+    await this.refreshMediaState().catch(() => {})
+    if (this.player?.media?.currentSession?.mediaSessionId == null) {
+      throw new Error('No active Cast media session.')
+    }
+  }
+
   async control(payload = {}) {
     if (!this.hasActiveSession()) {
       throw new Error('No active Cast session. Connect to a device first.')
@@ -742,10 +754,12 @@ export class CastSenderService {
     if (!action) throw new Error('cast:control requires an action')
 
     if (action === 'play') {
+      await this.ensureMediaSession()
       await new Promise((resolve, reject) => {
         this.player.play((error) => error ? reject(error) : resolve())
       })
     } else if (action === 'pause') {
+      await this.ensureMediaSession()
       await new Promise((resolve, reject) => {
         this.player.pause((error) => error ? reject(error) : resolve())
       })
@@ -754,6 +768,7 @@ export class CastSenderService {
       if (!Number.isFinite(currentTime) || currentTime < 0) {
         throw new Error('cast:control seek requires a non-negative currentTime')
       }
+      await this.ensureMediaSession()
       await new Promise((resolve, reject) => {
         this.player.seek(currentTime, (error) => error ? reject(error) : resolve())
       })
@@ -762,11 +777,17 @@ export class CastSenderService {
       if (!Number.isFinite(level)) {
         throw new Error('cast:control setVolume requires a numeric level')
       }
+      if (!this.client?.receiver) {
+        throw new Error('No active Cast session. Connect to a device first.')
+      }
       await new Promise((resolve, reject) => {
         this.client.setVolume({ level: Math.max(0, Math.min(1, level)) }, (error) => error ? reject(error) : resolve())
       })
     } else if (action === 'setMuted') {
       const muted = Boolean(payload?.muted)
+      if (!this.client?.receiver) {
+        throw new Error('No active Cast session. Connect to a device first.')
+      }
       await new Promise((resolve, reject) => {
         this.client.setVolume({ muted }, (error) => error ? reject(error) : resolve())
       })
