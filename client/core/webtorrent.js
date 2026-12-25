@@ -5,7 +5,6 @@ import { hex2bin, arr2hex, text2arr } from 'uint8-util'
 import { makeHash, getInfoHash, hasIntegrity, getProgressAndSize, stringifyQuery, errorToString, encodeStreamURL, TMP } from '@client/lib/util.js'
 import { fontRx, sleep, subRx, videoRx, isValidNumber } from '@/modules/util.js'
 import { SUPPORTS } from '@/modules/support.js'
-import { spawn } from 'node:child_process'
 import { join } from 'node:path'
 import Metadata from '@client/lib/metadata.js'
 import Cache from '@client/lib/torrentcache.js'
@@ -16,9 +15,6 @@ const debug = Debug('torrent:worker')
 if (!globalThis.FileSystemFileHandle) globalThis.FileSystemFileHandle = false
 
 export default class TorrentClient extends WebTorrent {
-  player = ''
-  /** @type {ReturnType<spawn>} */
-  playerProcess = null
   networking = 'online'
   intervals = []
   timeouts = []
@@ -47,6 +43,72 @@ export default class TorrentClient extends WebTorrent {
     }
   }
 
+  getActivityPayload() {
+    const currentTorrent = this.torrents.find(torrent => torrent.current)
+    return {
+      current: {
+        infoHash: currentTorrent?.infoHash,
+        name: currentTorrent?.name,
+        size: currentTorrent?.length,
+        current: currentTorrent?.current,
+        progress: currentTorrent?.progress,
+        numSeeders: currentTorrent?.wires?.filter(wire => wire.isSeeder).length || 0,
+        totalSeeders: currentTorrent?.seeders || 0,
+        numLeechers: (currentTorrent?.wires?.length - currentTorrent?.wires?.filter(wire => wire.isSeeder).length) || 0,
+        totalLeechers: currentTorrent?.leechers || 0,
+        numPeers: currentTorrent?.numPeers || 0,
+        downloadSpeed: currentTorrent?.downloadSpeed || 0,
+        uploadSpeed: currentTorrent?.uploadSpeed || 0,
+        magnetURI: currentTorrent?.magnetURI,
+        date: currentTorrent?.date ?? new Date(Date.now() - 1_000).toUTCString(),
+        eta: currentTorrent?.timeRemaining,
+        ratio: currentTorrent?.ratio
+      },
+      staging: this.torrents.filter(torrent => torrent.staging).map(torrent => ({
+        infoHash: torrent.infoHash,
+        name: torrent.name,
+        size: torrent.length,
+        staging: torrent.staging,
+        progress: torrent.progress,
+        numSeeders: torrent.wires.filter(wire => wire.isSeeder).length || 0,
+        totalSeeders: torrent?.seeders || 0,
+        numLeechers: (torrent.wires.length - torrent.wires.filter(wire => wire.isSeeder).length) || 0,
+        totalLeechers: torrent.leechers || 0,
+        numPeers: torrent.numPeers,
+        downloadSpeed: torrent.downloadSpeed,
+        uploadSpeed: torrent.uploadSpeed,
+        magnetURI: torrent.magnetURI,
+        date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
+        eta: torrent.timeRemaining,
+        ratio: torrent.ratio
+      })),
+      seeding: this.torrents.filter(torrent => torrent.seeding).map(torrent => ({
+        infoHash: torrent.infoHash,
+        name: torrent.name,
+        size: torrent.length,
+        seeding: torrent.seeding,
+        progress: torrent.progress,
+        numSeeders: torrent.wires.filter(wire => wire.isSeeder).length || 0,
+        totalSeeders: torrent?.seeders || 0,
+        numLeechers: (torrent.wires.length - torrent.wires.filter(wire => wire.isSeeder).length) || 0,
+        totalLeechers: torrent.leechers || 0,
+        numPeers: torrent.numPeers,
+        downloadSpeed: torrent.downloadSpeed,
+        uploadSpeed: torrent.uploadSpeed,
+        magnetURI: torrent.magnetURI,
+        date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
+        ratio: torrent.ratio
+      }))
+    }
+  }
+
+  dispatchActivity() {
+    if (this.destroyed) return
+    const currentTorrent = this.torrents.find(torrent => torrent.current)
+    if (currentTorrent?.pieces) this.dispatch('progress', this.currentFile?.progress)
+    this.dispatch('activity', this.getActivityPayload())
+  }
+
   /**
    * Creates a new TorrentClient instance.
    * @param {any} ipc - Inter-process communication interface.
@@ -69,7 +131,6 @@ export default class TorrentClient extends WebTorrent {
       natUpnp: SUPPORTS.permamentNAT ? 'permanent' : true
     })
     this.settings = settings
-    this.player = settings.playerPath
     this.ipc = ipc
     this.TMPDIR = this.settings.TMPDIR
     this.torrentPath = this.settings.torrentPathNew || (SUPPORTS.isAndroid ? this.TMPDIR : TMP) || ''
@@ -104,71 +165,20 @@ export default class TorrentClient extends WebTorrent {
     this.intervals.push(statsInterval)
     statsInterval.unref?.()
     const activityInterval = setInterval(() => {
-      if (this.destroyed) return
-      const currentTorrent = this.torrents.find(torrent => torrent.current)
-      if (currentTorrent?.pieces) this.dispatch('progress', this.currentFile?.progress)
-      this.dispatch('activity', {
-        current: {
-          infoHash: currentTorrent?.infoHash,
-          name: currentTorrent?.name,
-          size: currentTorrent?.length,
-          current: currentTorrent?.current,
-          progress: currentTorrent?.progress,
-          numSeeders: currentTorrent?.wires?.filter(wire => wire.isSeeder).length || 0,
-          totalSeeders: currentTorrent?.seeders || 0,
-          numLeechers: (currentTorrent?.wires?.length - currentTorrent?.wires?.filter(wire => wire.isSeeder).length) || 0,
-          totalLeechers: currentTorrent?.leechers || 0,
-          numPeers: currentTorrent?.numPeers || 0,
-          downloadSpeed: currentTorrent?.downloadSpeed || 0,
-          uploadSpeed: currentTorrent?.uploadSpeed || 0,
-          magnetURI: currentTorrent?.magnetURI,
-          date: currentTorrent?.date ?? new Date(Date.now() - 1_000).toUTCString(),
-          eta: currentTorrent?.timeRemaining,
-          ratio: currentTorrent?.ratio
-        },
-        staging: this.torrents.filter(torrent => torrent.staging).map(torrent => ({
-          infoHash: torrent.infoHash,
-          name: torrent.name,
-          size: torrent.length,
-          staging: torrent.staging,
-          progress: torrent.progress,
-          numSeeders: torrent.wires.filter(wire => wire.isSeeder).length || 0,
-          totalSeeders: torrent?.seeders || 0,
-          numLeechers: (torrent.wires.length - torrent.wires.filter(wire => wire.isSeeder).length) || 0,
-          totalLeechers: torrent.leechers || 0,
-          numPeers: torrent.numPeers,
-          downloadSpeed: torrent.downloadSpeed,
-          uploadSpeed: torrent.uploadSpeed,
-          magnetURI: torrent.magnetURI,
-          date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
-          eta: torrent.timeRemaining,
-          ratio: torrent.ratio
-        })),
-        seeding: this.torrents.filter(torrent => torrent.seeding).map(torrent => ({
-          infoHash: torrent.infoHash,
-          name: torrent.name,
-          size: torrent.length,
-          seeding: torrent.seeding,
-          progress: torrent.progress,
-          numSeeders: torrent.wires.filter(wire => wire.isSeeder).length || 0,
-          totalSeeders: torrent?.seeders || 0,
-          numLeechers: (torrent.wires.length - torrent.wires.filter(wire => wire.isSeeder).length) || 0,
-          totalLeechers: torrent.leechers || 0,
-          numPeers: torrent.numPeers,
-          downloadSpeed: torrent.downloadSpeed,
-          uploadSpeed: torrent.uploadSpeed,
-          magnetURI: torrent.magnetURI,
-          date: torrent.date ?? new Date(Date.now() - 1_000).toUTCString(),
-          ratio: torrent.ratio
-        }))
-      })
+      this.dispatchActivity()
     }, 5_000)
     this.intervals.push(activityInterval)
     activityInterval.unref?.()
 
     const createServer = controller => {
-      this.server = this.createServer({ controller }, serverMode)
-      this.server.listen(0, () => { })
+      const localOnly = serverMode === 'node' && !SUPPORTS.isAndroid
+      this.server = this.createServer(localOnly ? { hostname: 'localhost' } : { controller }, serverMode)
+      if (localOnly) {
+        this.server.listen(0, 'localhost', () => {
+          const address = this.server.address()
+          if (address) this.ipc.send('torrent-stream-port', address.port)
+        })
+      } else this.server.listen(0, () => { })
     }
     if (controller) controller.then(createServer)
     else createServer()
@@ -186,7 +196,40 @@ export default class TorrentClient extends WebTorrent {
     debug('Loading last torrent: ', JSON.stringify(torrent))
     if (!torrent?.length && !(typeof torrent === 'object' && Object.keys(torrent).length)) return
     const cache = await this.torrentCache.get(torrent?.infoHash || await getInfoHash(torrent))
-    this.addTorrent(torrent?.id ?? torrent, cache, true)
+    await this.addTorrent(torrent?.id ?? torrent, cache, true)
+  }
+
+  hasPlaybackLock() {
+    return !!(
+      this.settings.torrentStreamedDownload &&
+      this.currentFile &&
+      !this.currentFile._destroyed &&
+      this.currentFile.progress < 1
+    )
+  }
+
+  syncBackgroundSelections() {
+    if (!this.settings.torrentStreamedDownload) return
+    const shouldPauseBackground = this.hasPlaybackLock()
+    this.torrents
+      .filter(torrent => (torrent.staging || torrent.seeding) && Array.isArray(torrent.files))
+      .forEach(torrent => {
+        torrent.files.forEach(file => {
+          if (file._destroyed) return
+          if (shouldPauseBackground) file.deselect()
+          else file.select()
+        })
+      })
+  }
+
+  clearCurrentPlaybackState() {
+    if (this.currentFile) {
+      this.currentFile.removeAllListeners('stream')
+      this.currentFile.removeAllListeners('iterator')
+    }
+    this.metadata?.destroy?.()
+    this.metadata = null
+    this.currentFile = null
   }
 
   /**
@@ -330,11 +373,7 @@ export default class TorrentClient extends WebTorrent {
     torrent.once('verified', async () => {
       if (this.destroyed || torrent.destroyed) return
       if (torrent.current && !torrent.ready && torrent.progress < 1 && !cache?.infoHash) this.dispatch('info', 'Detected already downloaded files. Verifying file integrity. This might take a minute...')
-      if (torrent.staging && this.settings.torrentStreamedDownload && (!this.currentFile || this.currentFile.progress === 1)) {
-        for (const file of torrent.files) {
-          if (!file._destroyed) file.select()
-        }
-      }
+      if (torrent.staging) this.syncBackgroundSelections()
       if (!rescan && torrent.progress < 1 && (!this.settings.torrentStreamedDownload || torrent.staging) && (torrent.length > await this.storageQuota(torrent.path))) this.dispatchError('File Too Big! This File Exceeds The Selected Drive\'s Available Space. Change Download Location In Torrent Settings To A Drive With More Space And Restart The App!')
     })
     if (!torrent.ready) await new Promise(resolve => torrent.once('ready', resolve))
@@ -375,7 +414,10 @@ export default class TorrentClient extends WebTorrent {
     if (torrent.current) {
       this.dispatch('loaded', { id: torrent.magnetURI, ...(torrent.local ? { local: true } : {}), infoHash: torrent.infoHash })
       this.torrentReady(torrent)
-    } else if (torrent.staging && torrent.progress < 1) this.dispatch('staging', torrent.infoHash)
+    } else if (torrent.staging && torrent.progress < 1) {
+      this.dispatch('staging', torrent.infoHash)
+      this.syncBackgroundSelections()
+    }
 
     torrent.once('done', wrapTorrent)
     torrent.once('close', wrapTorrent)
@@ -423,22 +465,17 @@ export default class TorrentClient extends WebTorrent {
    */
   async promoteTorrent(torrent, loaded = false, swapping = false) {
     if (this.destroyed || torrent.destroyed) return
+    const isComplete = torrent.done || torrent.progress >= 0.999
     if (torrent.current) {
-      const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
-      if (torrent.progress < 1) {
-        if (this.settings.torrentPersist || (seedingLimit > 1 && (this.torrents.filter(_torrent => (_torrent.seeding || _torrent.staging) && !_torrent.destroyed)?.length + (!swapping ? 1 : 0) < seedingLimit))) {
-          torrent.current = false
-          torrent.staging = true
-          this.bumpTorrent(torrent)
-          this.dispatch('staging', torrent.infoHash)
-          debug(`Loaded torrent did not finish downloading, moving to staging: ${torrent.infoHash}`, torrent.magnetURI)
-        } else this.completeTorrent(torrent)
+      if (!isComplete) {
+        torrent.current = false
+        torrent.staging = true
+        torrent.seeding = false
+        this.bumpTorrent(torrent)
+        this.dispatch('staging', torrent.infoHash)
+        debug(`Loaded torrent did not finish downloading, moving to staging: ${torrent.infoHash}`, torrent.magnetURI)
       } else if (loaded) await this.seedTorrent(torrent, swapping)
-      this.torrents.filter(_torrent => Array.isArray(_torrent.files)).forEach(_torrent => {
-        _torrent.files.forEach(file => {
-          if (!file._destroyed) file.select()
-        })
-      })
+      this.syncBackgroundSelections()
     } else await this.seedTorrent(torrent, swapping)
   }
 
@@ -471,7 +508,7 @@ export default class TorrentClient extends WebTorrent {
     if (this.destroyed) return
     switch (data.type) {
       case 'load': {
-        this.loadLastTorrent(data.data)
+        await this.loadLastTorrent(data.data)
         break
       } case 'destroy': {
         this.destroy()
@@ -528,7 +565,6 @@ export default class TorrentClient extends WebTorrent {
         this.settings = { ...data.data }
         this.throttleDownload(this.settings.downloadLimit)
         this.throttleUpload(this.settings.uploadLimit)
-        this.player = this.settings.playerPath
         this.torrentPath = this.settings.torrentPathNew || (SUPPORTS.isAndroid ? this.TMPDIR : TMP) || ''
         this.torrentCache = new Cache(this.torrentPath)
         break
@@ -538,21 +574,10 @@ export default class TorrentClient extends WebTorrent {
           if (!torrent || torrent.destroyed) return
           const found = torrent.files.find(file => file.path === data.data.current.path)
           if (!found || found._destroyed) return
-          if (this.playerProcess) {
-            this.playerProcess.kill()
-            this.playerProcess = null
-          }
           if (this.currentFile) {
             this.currentFile.removeAllListeners('stream')
             this.currentFile.removeAllListeners('iterator')
-            if (this.settings.torrentStreamedDownload && !this.currentFile._destroyed && found.progress < 1) this.currentFile.deselect()
-          }
-          if (this.settings.torrentStreamedDownload && found.progress < 1) {
-            this.torrents.filter(_torrent => (_torrent.staging || _torrent.seeding) && Array.isArray(_torrent.files)).forEach(_torrent => {
-              _torrent.files.forEach(file => {
-                if (!file._destroyed) file.deselect()
-              })
-            })
+            if (this.settings.torrentStreamedDownload && !this.currentFile._destroyed && found.progress < 1 && this.currentFile.path !== found.path) this.currentFile.deselect()
           }
           this.metadata?.destroy?.()
           this.metadata = null
@@ -566,13 +591,9 @@ export default class TorrentClient extends WebTorrent {
             }
             this._checkProgress = () => {
               if (this.currentFile !== found || this.destroyed) torrent.off('download', this._checkProgress)
-              else if (this.currentFile.progress === 1) {
+              else if (!this.hasPlaybackLock()) {
                 debug('Current file has completed its streamed download... resuming queued torrents.', found.path)
-                this.torrents.filter(_torrent => Array.isArray(_torrent.files) && _torrent.infoHash !== torrent.infoHash).forEach(_torrent => {
-                  _torrent.files.forEach(file => {
-                    if (!file._destroyed) file.select()
-                  })
-                })
+                this.syncBackgroundSelections()
                 torrent.off('download', this._checkProgress)
               }
             }
@@ -587,33 +608,11 @@ export default class TorrentClient extends WebTorrent {
           }
           torrent.current = true
           this.bumpTorrent(torrent)
-          if (!(data.data.external && (SUPPORTS.isAndroid || this.player))) {
-            this.metadata = new Metadata(this, found)
-            this.findSubtitleFiles(found)
-            this.findFontFiles(found)
-          } else this.dispatch('externalReady')
+          this.metadata = new Metadata(this, found)
+          this.syncBackgroundSelections()
+          this.findSubtitleFiles(found)
+          this.findFontFiles(found)
         }
-        break
-      } case 'externalPlay': {
-        const startTime = Date.now()
-        const found = this.torrents.find(_torrent => _torrent.current)?.files?.find(file => file.path === data.data.current.path)
-        if (!found) return
-        this.ipc.removeAllListeners('external-close')
-        if (this.playerProcess) {
-          this.playerProcess.removeAllListeners('close')
-          this.playerProcess.kill()
-          this.playerProcess = null
-        }
-        if (this.player) {
-          this.playerProcess = spawn(this.player, ['' + new URL('http://localhost:' + this.server.address().port + encodeStreamURL(found.streamURL))])
-          this.playerProcess.stdout.on('data', () => { })
-          this.playerProcess.once('close', () => {
-            if (this.destroyed) return
-            this.playerProcess = null
-            const seconds = (Date.now() - startTime) / 1000
-            this.dispatch('externalWatched', seconds)
-          })
-        } else if (SUPPORTS.isAndroid) this.dispatch('androidExternal', `intent://localhost:${this.server.address().port}${encodeStreamURL(found.streamURL)}#Intent;type=video/any;scheme=http;end;`)
         break
       } case 'torrent': {
         const hash = data.data && data.data.hash
@@ -621,13 +620,20 @@ export default class TorrentClient extends WebTorrent {
         const torrentID = data.data.base64 ? new Uint8Array(Buffer.from(dataID, 'base64')) : dataID
         const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
         if (!cache?.infoHash && data.data.magnet) this.dispatch('info', 'A Magnet Link has been detected and is being processed. Files will be loaded shortly...')
-        this.addTorrent(torrentID, cache, true)
+        await this.addTorrent(torrentID, cache, true)
         break
       } case 'stage': {
         const hash = data.data && data.data.hash
         const torrentID = data.data && data.data.id
         const cache = await this.torrentCache.get(hash || (await getInfoHash(torrentID)))
-        this.addTorrent(torrentID, cache)
+        await this.addTorrent(torrentID, cache)
+        break
+      } case 'detach': {
+        const current = this.torrents.find(torrent => torrent.current)
+        this.clearCurrentPlaybackState()
+        this.dispatch('loaded', {})
+        if (current && !current.destroyed) await this.promoteTorrent(current, true)
+        else this.syncBackgroundSelections()
         break
       } case 'complete': {
         const cache = await this.torrentCache.get(data.data)
@@ -663,7 +669,7 @@ export default class TorrentClient extends WebTorrent {
       } case 'stage_all': {
         for (const hash of data.data) {
           const cache = await this.torrentCache.get(hash)
-          if (cache) this.addTorrent(cache, cache)
+          if (cache) await this.addTorrent(cache, cache)
           else this.dispatch('untrack', hash)
         }
         debug('Loaded staging torrents:', JSON.stringify(data.data))
@@ -671,7 +677,7 @@ export default class TorrentClient extends WebTorrent {
       } case 'seed_all': {
         for (const hash of data.data) {
           const cache = await this.torrentCache.get(hash)
-          if (cache && await this.torrentCache.exists(cache.name, this.torrentPath)) this.addTorrent(cache, cache)
+          if (cache && await this.torrentCache.exists(cache.name, this.torrentPath)) await this.addTorrent(cache, cache)
           else this.dispatch('untrack', hash)
         }
         debug('Loaded seeding torrents:', JSON.stringify(data.data))
@@ -693,7 +699,7 @@ export default class TorrentClient extends WebTorrent {
             magnetURI: cache.magnetURI,
             date: new Date(Date.now() - 1_000).toUTCString(),
             incomplete: torrentStats.progress < 1 || !verified,
-            missing: !verified,
+            missing_pieces: !verified,
             incomingPath: cache._froyoPath || this.getIncomingPath(cache.infoHash),
             files: (cache.files || []).map(file => ({
               name: file.name,
@@ -706,9 +712,12 @@ export default class TorrentClient extends WebTorrent {
         this.dispatch('completedStats', this.completed.reverse())
         debug('Loaded completed torrents:', JSON.stringify(data.data))
         break
+      } case 'sync_activity': {
+        this.dispatchActivity()
+        break
       } case 'unload': {
         if (!data.data && this.torrents.find(torrent => torrent.current)) {
-          this.currentFile = null
+          this.clearCurrentPlaybackState()
           const current = this.torrents.find(torrent => torrent.current)
           const cache = await this.torrentCache.get(current.infoHash)
           const seedingLimit = this.settings.seedingLimit > SUPPORTS.maxSeeding ? SUPPORTS.maxSeeding : (this.settings.seedingLimit || 1)
@@ -948,13 +957,9 @@ export default class TorrentClient extends WebTorrent {
       if (currentTorrent) currentTorrent.off('download', this._checkProgress)
       this._checkProgress = null
     }
-    if (this.playerProcess) {
-      this.playerProcess.removeAllListeners()
-      this.playerProcess.kill()
-      this.playerProcess = null
-    }
     this.tracker?.destroy(() => null)
     this.metadata?.destroy?.()
+    if (this.serverMode === 'node' && !SUPPORTS.isAndroid) this.ipc.send('torrent-stream-port', null)
     this.server?.close?.()
     super.destroy(() => {
       this.ipc?.send('destroyed')
