@@ -3,6 +3,12 @@
 All notable changes to FroYo are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) -->
 
+## [1.3.2] - 2026-12-25
+
+### Improved
+
+- Chromecast activity is now recorded in the app log, so casting problems can be diagnosed.
+
 ## [1.3.1] - 2026-12-25
 
 ### Improved
