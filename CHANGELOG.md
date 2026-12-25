@@ -3,6 +3,28 @@
 All notable changes to FroYo are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) -->
 
+## [1.3.0] - 2026-12-24
+
+### Added
+
+- Opt-in **Auto-install downloaded updates** setting for Windows installer builds, with a cancelable 10-second countdown that waits until you leave the player or exit fullscreen before restarting. Portable Windows builds are detected and excluded cleanly.
+- Jobs and Repairs dashboard for tracking active tasks and media repairs.
+- Schedule and Watch Together navigation entries.
+
+### Improved
+
+- Broad UI, layout, and accessibility polish across the shell, settings, modals, discovery/library cards, player, miniplayer, and Watch Together views.
+- Added ESLint 9 flat configuration.
+
+### Fixed
+
+- Fixed a `ReferenceError` in desktop update notifications when `systemNotify` is enabled (`UpdateModal.svelte`).
+- Fixed a missing slash in the Android release asset API URL (`capacitor/src/main/app.js`).
+- Fixed `Store.delete(key)` deleting the entire `persist.json` file instead of the specified key (affected dev update simulation).
+- Aligned Windows `AppUserModelId` (`com.github.emekalim.froyo`) with `electron/package.json` `appId`.
+- Added media session guards to Chromecast control actions.
+- Fixed schedule format parameter handling, tab focus, and tablet clipping issues.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added
