@@ -31,6 +31,8 @@
     Heart,
     Home,
     Search,
+    CalendarDays,
+    Users,
     ListVideo,
     History,
     TvMinimalPlay,
@@ -168,6 +170,36 @@
         class="flex-shrink-0 p-5 m-5 rounded"
         stroke-width="2.5"
         stroke="currentColor"
+        color={active ? "currentColor" : "var(--gray-color-very-dim)"}
+      />
+    </SidebarLink>
+    <SidebarLink
+      click={() => page.navigateTo(page.SCHEDULE)}
+      _page={page.SCHEDULE}
+      icon="schedule"
+      text="Schedule"
+      css="d-sm-h-none"
+      let:active
+    >
+      <CalendarDays
+        size={btnSize}
+        class="flex-shrink-0 p-5 m-5 rounded"
+        strokeWidth="2.5"
+        color={active ? "currentColor" : "var(--gray-color-very-dim)"}
+      />
+    </SidebarLink>
+    <SidebarLink
+      click={() => page.navigateTo(page.WATCH_TOGETHER)}
+      _page={page.WATCH_TOGETHER}
+      icon="watch_together"
+      text="Watch Together"
+      css="d-sm-h-none"
+      let:active
+    >
+      <Users
+        size={btnSize}
+        class="flex-shrink-0 p-5 m-5 rounded"
+        strokeWidth="2.5"
         color={active ? "currentColor" : "var(--gray-color-very-dim)"}
       />
     </SidebarLink>

@@ -59,8 +59,8 @@
   import ExtensionTab from '@/routes/settings/tabs/ExtensionTab.svelte'
   import TorrentPage from '@/routes/torrentManager/TorrentPage.svelte'
   import { status } from '@/modules/networking.js'
-  import { modal } from '@/modules/navigation.js'
-  import { AppWindow, Puzzle, User, Heart, Logs, Play, Rss, Activity, LayoutDashboard } from 'lucide-svelte'
+  import { page, modal } from '@/modules/navigation.js'
+  import { AppWindow, Puzzle, User, Heart, Logs, Play, Rss, Activity, CalendarDays, Users, LayoutDashboard } from 'lucide-svelte'
 
   export let statusTransition = false
   export let miniplayerPadding = ''
@@ -76,8 +76,7 @@
     },
     torrents: {
       name: 'Jobs',
-      icon: Activity,
-      substitute: true
+      icon: Activity
     },
     interface: {
       name: 'Interface',
@@ -86,6 +85,18 @@
     extensions: {
       name: 'Extensions',
       icon: Puzzle
+    },
+    schedule: {
+      name: 'Schedule',
+      icon: CalendarDays,
+      action: () => page.navigateTo(page.SCHEDULE),
+      substitute: true
+    },
+    watchTogether: {
+      name: 'Watch Together',
+      icon: Users,
+      action: () => page.navigateTo(page.WATCH_TOGETHER),
+      substitute: true
     },
     login: {
       name: 'Profiles',
@@ -186,6 +197,8 @@
           </div>
         </div>
       </Tab>
+      <Tab /> <!-- Skip Schedule Tab -->
+      <Tab /> <!-- Skip Watch Together Tab -->
       <Tab/> <!-- Skip Profile Tab -->
       <Tab>
         <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
