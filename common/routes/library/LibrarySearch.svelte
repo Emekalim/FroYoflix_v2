@@ -12,6 +12,7 @@
   import LibraryCard from '@/routes/library/components/LibraryCard.svelte'
   import LibraryPosterItem from '@/routes/library/components/LibraryPosterItem.svelte'
   import { debounce } from '@/modules/util.js'
+  import { FilterX, SearchX } from 'lucide-svelte'
 
   export let search
   export let key
@@ -248,6 +249,26 @@
     $incomingMedia
     refreshResults()
   }
+  function hasActiveFilters(f) {
+    return !!(f?.title || f?.mediaType || f?.status || f?.watchState || f?.subtitles || f?.section || f?.season)
+  }
+
+  function clearFilters() {
+    search.set({
+      title: '',
+      mediaType: '',
+      status: '',
+      watchState: '',
+      subtitles: '',
+      section: '',
+      season: '',
+      sort: 'recent'
+    })
+    visibleCount = 48
+    $key = {}
+  }
+
+  $: activeFilters = hasActiveFilters(filters)
   $: visibleResults = results.slice(0, visibleCount)
   $: visibleResults
     .filter((item) => usePosterCard(item) || shouldShowLoadingCard(item))
@@ -255,24 +276,24 @@
 </script>
 
 <div class='bg-dark h-full w-full overflow-y-scroll overflow-x-hidden'>
-  <form class='container-fluid py-20 px-md-50 bg-dark pb-0 position-sticky top-0 search-container z-40' on:input={invalidate}>
+  <form class='container-fluid py-20 px-15 px-md-50 bg-dark pb-10 position-sticky top-0 search-container z-40' on:input={invalidate}>
     <div class='row'>
-      <div class='col-lg col-12 p-10 d-flex flex-column justify-content-end'>
-        <div class='pb-10 font-weight-semi-bold font-scale-24'>Title</div>
-        <input type='search' class='form-control bg-dark-light text-capitalize rounded-1 text-truncate' autocomplete='off' spellcheck='false' bind:value={filters.title} placeholder='Search your library' />
+      <div class='col-12 col-lg p-10 d-flex flex-column justify-content-end'>
+        <label for='lib-search-title' class='pb-10 mb-0 font-weight-semi-bold font-scale-24'>Title</label>
+        <input id='lib-search-title' type='search' class='form-control bg-dark-light text-capitalize rounded-1 text-truncate' autocomplete='off' spellcheck='false' bind:value={filters.title} placeholder='Search your library' />
       </div>
-      <div class='col p-10 d-flex flex-column justify-content-end'>
-        <div class='pb-10 font-weight-semi-bold font-scale-24'>Format</div>
-        <select class='form-control bg-dark-light' bind:value={filters.mediaType}>
+      <div class='col-6 col-sm-4 col-lg p-10 d-flex flex-column justify-content-end'>
+        <label for='lib-search-format' class='pb-10 mb-0 font-weight-semi-bold font-scale-24'>Format</label>
+        <select id='lib-search-format' class='form-control bg-dark-light' bind:value={filters.mediaType}>
           <option value=''>All</option>
           <option value='movie'>Movies</option>
           <option value='tv'>Shows</option>
           <option value='anime'>Anime</option>
         </select>
       </div>
-      <div class='col p-10 d-flex flex-column justify-content-end'>
-        <div class='pb-10 font-weight-semi-bold font-scale-24'>Status</div>
-        <select class='form-control bg-dark-light' bind:value={filters.status}>
+      <div class='col-6 col-sm-4 col-lg p-10 d-flex flex-column justify-content-end'>
+        <label for='lib-search-status' class='pb-10 mb-0 font-weight-semi-bold font-scale-24'>Status</label>
+        <select id='lib-search-status' class='form-control bg-dark-light' bind:value={filters.status}>
           <option value=''>All</option>
           <option value='imported'>Imported</option>
           <option value='incoming'>Incoming</option>
@@ -281,33 +302,43 @@
           <option value='unmatched'>Unmatched</option>
         </select>
       </div>
-      <div class='col p-10 d-flex flex-column justify-content-end'>
-        <div class='pb-10 font-weight-semi-bold font-scale-24'>Watch</div>
-        <select class='form-control bg-dark-light' bind:value={filters.watchState}>
+      <div class='col-6 col-sm-4 col-lg p-10 d-flex flex-column justify-content-end'>
+        <label for='lib-search-watch' class='pb-10 mb-0 font-weight-semi-bold font-scale-24'>Watch</label>
+        <select id='lib-search-watch' class='form-control bg-dark-light' bind:value={filters.watchState}>
           <option value=''>Any</option>
           <option value='continue'>Continue Watching</option>
           <option value='completed'>Completed</option>
         </select>
       </div>
-      <div class='col p-10 d-flex flex-column justify-content-end'>
-        <div class='pb-10 font-weight-semi-bold font-scale-24'>Subtitles</div>
-        <select class='form-control bg-dark-light' bind:value={filters.subtitles}>
+      <div class='col-6 col-sm-4 col-lg p-10 d-flex flex-column justify-content-end'>
+        <label for='lib-search-subtitles' class='pb-10 mb-0 font-weight-semi-bold font-scale-24'>Subtitles</label>
+        <select id='lib-search-subtitles' class='form-control bg-dark-light' bind:value={filters.subtitles}>
           <option value=''>Any</option>
           <option value='yes'>Has Subtitles</option>
         </select>
       </div>
-      <div class='col p-10 d-flex flex-column justify-content-end'>
-        <div class='pb-10 font-weight-semi-bold font-scale-24'>Sort</div>
-        <select class='form-control bg-dark-light' bind:value={filters.sort}>
+      <div class='col-6 col-sm-4 col-lg p-10 d-flex flex-column justify-content-end'>
+        <label for='lib-search-sort' class='pb-10 mb-0 font-weight-semi-bold font-scale-24'>Sort</label>
+        <select id='lib-search-sort' class='form-control bg-dark-light' bind:value={filters.sort}>
           <option value='recent'>Recently Added</option>
           <option value='watch'>Last Played</option>
           <option value='title'>Title</option>
         </select>
       </div>
+      <div class='col-auto p-10 d-flex align-items-end'>
+        <button type='button' class='btn btn-square bg-dark-light border-0 d-flex align-items-center justify-content-center' class:text-danger={activeFilters} disabled={!activeFilters} aria-label='Reset library filters' title='Reset Filters' on:click={clearFilters}>
+          <FilterX size='1.7rem' />
+        </button>
+      </div>
     </div>
+    {#if results.length}
+      <div class='px-10 pt-5 text-muted font-scale-13' aria-live='polite'>
+        Showing {visibleResults.length} of {results.length} {results.length === 1 ? 'item' : 'items'}
+      </div>
+    {/if}
   </form>
 
-  <div class='px-20 py-20 results-grid'>
+  <div class='px-15 px-md-20 py-20 results-grid' aria-live='polite'>
     {#key $key}
       {#if results.length}
         {#each visibleResults as item (item.itemId || item.fileId)}
@@ -328,10 +359,23 @@
           {/if}
         {/each}
         {#if visibleCount < results.length}
-          <button type="button" class="btn btn-secondary" on:click={() => visibleCount += 48}>Show more ({results.length - visibleCount} remaining)</button>
+          <div class='w-full d-flex justify-content-center mt-10'>
+            <button type='button' class='btn btn-secondary' on:click={() => visibleCount += 48}>Show more ({results.length - visibleCount} remaining)</button>
+          </div>
         {/if}
       {:else}
-        <div class='text-muted px-20 py-40 w-full'>No library results match the current filters.</div>
+        <div class='d-flex flex-column align-items-center justify-content-center text-center px-20 py-40 w-full text-muted empty-results'>
+          <SearchX size='4rem' class='mb-15 opacity-75' />
+          <div class='font-scale-20 font-weight-semi-bold text-white mb-5'>
+            {activeFilters ? 'No matching library items' : 'No library items yet'}
+          </div>
+          <p class='m-0 mb-20 font-scale-14'>
+            {activeFilters ? 'No library results match the current filters.' : 'Add media files or start a download to populate your library.'}
+          </p>
+          {#if activeFilters}
+            <button type='button' class='btn btn-secondary' on:click={clearFilters}>Clear Filters</button>
+          {/if}
+        </div>
       {/if}
     {/key}
   </div>
@@ -344,16 +388,30 @@
     gap: 1.2rem;
     align-content: start;
   }
+  .empty-results {
+    min-height: 24rem;
+  }
   .results-grid :global(.library-poster-item) {
     flex-shrink: 0;
     margin-right: 0 !important;
     width: 19rem;
+    max-width: 100%;
   }
   .results-grid :global(.library-poster-item) :global(.item.small-card) {
     width: 19rem !important;
+    max-width: 100%;
   }
   .results-grid :global(.library-card) {
     width: min(100%, 34rem);
     flex-shrink: 0;
+  }
+  @media (max-width: 576px) {
+    .results-grid {
+      justify-content: center;
+    }
+    .results-grid :global(.library-poster-item),
+    .results-grid :global(.library-poster-item) :global(.item.small-card) {
+      width: calc(50% - 0.6rem) !important;
+    }
   }
 </style>

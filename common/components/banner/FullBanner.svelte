@@ -1,4 +1,5 @@
 <script>
+  import { onDestroy } from "svelte";
   import { formatMap } from "@/modules/anime/anime.js";
   import { playMedia } from "@/modules/player/PlayerService.js";
   import { anilistClient } from "@/modules/anilist.js";
@@ -14,11 +15,11 @@
   import { Play, Heart } from "lucide-svelte";
   import { modal } from "@/modules/navigation.js";
 
-  export let mediaList;
+  export let mediaList = [];
 
   let currentStatic = mediaList[0];
   $: current = mediaList[0];
-  mediaCache.subscribe((value) => {
+  const unsubscribeCache = mediaCache.subscribe((value) => {
     if (
       current?.id &&
       value &&
@@ -38,8 +39,13 @@
     return mediaList.findIndex((media) => media?.id === currentStatic?.id);
   }
 
+  const prefersReducedMotion =
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
   let timeout = schedule(currentIndex() + 1);
   function schedule(index) {
+    if (prefersReducedMotion || mediaList.length <= 1) return null;
     return setTimeout(() => {
       current =
         mediaCache.value[mediaList[index % mediaList.length]?.id] ||
@@ -50,7 +56,7 @@
   }
 
   function setCurrent(media) {
-    if (current?.id === media?.id) return;
+    if (!media || current?.id === media?.id) return;
     clearTimeout(timeout);
     current = mediaCache.value[media?.id] || media;
     currentStatic = current;
@@ -58,6 +64,7 @@
   }
 
   function swipeMedia(deltaX) {
+    if (mediaList.length <= 1) return;
     if (deltaX < 0)
       setCurrent(mediaList[(currentIndex() + 1) % mediaList.length]);
     else
@@ -65,12 +72,20 @@
         mediaList[(currentIndex() - 1 + mediaList.length) % mediaList.length],
       );
   }
+
+  onDestroy(() => {
+    clearTimeout(timeout);
+    unsubscribeCache?.();
+  });
 </script>
 
+{#if currentStatic}
 {#key currentStatic}
   <div class="position-absolute h-full w-full overflow-hidden z--1">
     <SmartImage
       class={`img-cover position-absolute h-full w-full ${!(currentStatic.bannerImage || currentStatic.trailer?.id) && settings.value.adult === "hentai" && settings.value.hentaiBanner ? "banner-rotated" : ""}`}
+      alt={anilistClient.title(currentStatic)}
+      loading="eager"
       images={[
         currentStatic.bannerImage,
         ...(currentStatic.trailer?.id
@@ -94,14 +109,15 @@
     ? `right-0 mr-20 ${!SUPPORTS.isAndroid ? `d-md-none d-sm-h-block` : ``}`
     : `left-0 ml-20 d-md-none d-sm-h-block`}"
   style="width: 4rem; height: 4rem"
-  alt="ico"
+  alt=""
+  aria-hidden="true"
 />
 <div
-  class="pl-20 pb-20 justify-content-end d-flex flex-column h-full banner mw-full grab"
+  class="pl-20 pr-20 pb-20 justify-content-end d-flex flex-column h-full banner mw-full grab"
   use:drag={swipeMedia}
 >
-  <div class="text-white font-weight-bold font-scale-40">
-    <span class="default-cursor title overflow-hidden d-inline-block pr-5"
+  <div class="text-white font-weight-bold font-scale-40 banner-title-wrap">
+    <span class="default-cursor title overflow-hidden d-inline-block pr-5" title={anilistClient.title(currentStatic)}
       >{anilistClient.title(currentStatic)}</span
     >
   </div>
@@ -159,13 +175,14 @@
       </span>
     {/each}
   </div>
-  <div class="d-flex flex-row pb-10 w-600 mw-full default-cursor">
+  <div class="d-flex flex-row flex-wrap pb-10 w-600 mw-full default-cursor banner-actions">
     <button
+      type="button"
       class="btn bg-dark-light px-20 shadow-none border-0 d-flex align-items-center justify-content-center"
       title="Watch"
       use:click={() => playMedia(currentStatic)}
     >
-      <Play class="mr-10" size="1.7rem" />
+      <Play class="mr-10" size="1.7rem" aria-hidden="true" />
       <span
         >{current.mediaListEntry?.progress
           ? current.mediaListEntry?.status === "COMPLETED"
@@ -175,7 +192,8 @@
       >
     </button>
     <button
-      class="btn bg-dark-light ml-10 px-20 shadow-none border-0 d-flex align-items-center justify-content-center"
+      type="button"
+      class="btn bg-dark-light px-20 shadow-none border-0 d-flex align-items-center justify-content-center"
       title="View Details"
       use:click={() => modal.open(modal.ANIME_DETAILS, current)}
     >
@@ -186,7 +204,11 @@
     {/if}
     {#if Helper.isAniAuth()}
       <button
-        class="btn bg-dark-light btn-square ml-10 d-flex align-items-center justify-content-center shadow-none border-0"
+        type="button"
+        class="btn bg-dark-light btn-square d-flex align-items-center justify-content-center shadow-none border-0"
+        aria-label={current.isFavourite ? "Remove from favourites" : "Add to favourites"}
+        aria-pressed={!!current.isFavourite}
+        title={current.isFavourite ? "Unfavourite" : "Favourite"}
         data-toggle="tooltip"
         data-placement="top"
         data-target-breakpoint="md"
@@ -201,38 +223,61 @@
               : "currentColor"}
             fill={current.isFavourite ? "var(--tertiary-color)" : "transparent"}
             size="1.7rem"
+            aria-hidden="true"
           />
         </div>
       </button>
     {/if}
   </div>
-  <div class="d-flex">
-    {#each mediaList as media}
+  <div class="d-flex" role="tablist" aria-label="Featured items">
+    {#each mediaList as media, i}
       {@const active = currentStatic?.id === media?.id}
-      {@const disabled = active || null}
-      <div
-        class="pt-10 pb-10 badge-wrapper"
-        aria-hidden="true"
-        {disabled}
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active}
+        aria-label={`Show featured item ${i + 1}: ${anilistClient.title(media)}`}
+        class="pt-10 pb-10 badge-wrapper bg-transparent border-0 p-0"
         class:pointer={!active}
         class:default-cursor={active}
         use:click={() => setCurrent(media)}
       >
         <div
           class="rounded bg-dark-light mr-10 progress-badge overflow-hidden progressive"
-          {disabled}
           class:active
           style="height: 3px;"
           style:width={active ? "5rem" : "2.7rem"}
         >
           <div class="progress-content h-full" class:bg-white={active} />
         </div>
-      </div>
+      </button>
     {/each}
   </div>
 </div>
+{/if}
 
 <style>
+  .banner-actions {
+    gap: 1rem;
+  }
+  .banner-actions :global(.score-dropdown) {
+    margin-left: 0 !important;
+  }
+  .badge-wrapper {
+    min-height: 2.4rem;
+    display: flex;
+    align-items: center;
+  }
+  .badge-wrapper:focus-visible,
+  .banner-actions .btn:focus-visible {
+    outline: 2px solid var(--tertiary-color);
+    outline-offset: 2px;
+  }
+  @media (max-width: 576px) {
+    .banner-title-wrap {
+      font-size: 2.6rem;
+    }
+  }
   .gradient-bottom {
     background: var(--banner-gradient-bottom);
   }

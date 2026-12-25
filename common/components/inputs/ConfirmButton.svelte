@@ -19,10 +19,14 @@
   export let dataPlacement = ''
   export let dataTitle = ''
   export let title = ''
+  export let ariaLabel = ''
 
+  let primaryBtn
+  let confirmBtn
   let timeoutId = null
   let intervalId = null
   let timeRemaining = timeout || 1
+  $: isPending = timeoutId !== null
   $: progress = (timeRemaining / (timeout || 1)) * 100
   $: reversed = actionClass.split(/\s+/).includes('flex-row-reverse')
 
@@ -47,43 +51,53 @@
   function confirm(confirmed = false) {
     if (confirmed) {
       if (!disabled) _click()
-      cleanup()
+      cleanup(true)
     } else {
       if (disabled) return
       intervalId = setInterval(() => timeRemaining -= 100, 100)
-      timeoutId = setTimeout(cleanup, timeout)
+      timeoutId = setTimeout(() => cleanup(false), timeout)
+      setTimeout(() => confirmBtn?.focus(), 0)
     }
   }
 
   /** Clears timers and resets state. */
-  function cleanup() {
+  function cleanup(returnFocus = false) {
     timeRemaining = timeout || 1
     clearTimeout(timeoutId)
     timeoutId = null
     clearInterval(intervalId)
     intervalId = null
+    if (returnFocus) primaryBtn?.focus()
+  }
+
+  function handleKeydown(event) {
+    if (event.key === 'Escape' && isPending) {
+      event.preventDefault()
+      event.stopPropagation()
+      cleanup(true)
+    }
   }
 
   /** Clears timers on component destroy. */
-  onDestroy(cleanup)
+  onDestroy(() => cleanup(false))
 </script>
 
 <div class='d-contents'>
-  <button type='button' class='{$$restProps.class} {primaryClass} animate' class:hidden={timeoutId !== null} data-toggle={timeoutId === null && dataToggle || ''} data-placement={timeoutId === null && dataPlacement || ''} {title} data-title={timeoutId === null && dataTitle || ''} {disabled} use:click={() => confirm()}>
+  <button bind:this={primaryBtn} type='button' class='{$$restProps.class || ""} {primaryClass} animate' class:hidden={isPending} aria-label={ariaLabel || undefined} data-toggle={!isPending && dataToggle || ''} data-placement={!isPending && dataPlacement || ''} {title} data-title={!isPending && dataTitle || ''} {disabled} use:click={() => confirm()}>
     <slot />
   </button>
 </div>
-<div class='{actionClass} position-relative action-container d-contents animate' class:hidden={timeoutId === null}>
-  <button type='button' class='{sanitize($$restProps.class, confirmClass)} {!confirmClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {confirmClass.replace(`w-auto`, ``)}' {disabled} use:click={() => confirm(true)}>
+<div class='{actionClass} position-relative action-container d-contents animate' class:hidden={!isPending} role='group' aria-label='Confirmation actions'>
+  <button bind:this={confirmBtn} type='button' class='{sanitize($$restProps.class, confirmClass)} {!confirmClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {confirmClass.replace(`w-auto`, ``)}' aria-label={confirmText || 'Confirm'} {disabled} on:keydown={handleKeydown} use:click={() => confirm(true)}>
     {#if confirmIcon}
-      <svelte:component this={confirmIcon} size='2rem' strokeWidth='3'/>
+      <svelte:component this={confirmIcon} size='2rem' strokeWidth='3' aria-hidden='true'/>
     {/if}
     <span class:ml-5={confirmIcon} class:d-none={!confirmText}>{confirmText}</span>
     <div class='position-absolute left-0 bottom-0 progress-bar' style='width: {reversed ? Math.max((progress - 50) * 2, 0) : Math.min(progress * 2, 100)}%'></div>
   </button>
-  <button type='button' class='{sanitize($$restProps.class, cancelClass)} {!cancelClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {cancelClass.replace(`w-auto`, ``)}' {disabled} use:click={cleanup}>
+  <button type='button' class='{sanitize($$restProps.class, cancelClass)} {!cancelClass.includes(`w-auto`) ? `w-full` : ``} d-flex align-items-center justify-content-center position-relative overflow-hidden border-0 {cancelClass.replace(`w-auto`, ``)}' aria-label={cancelText || 'Cancel'} {disabled} on:keydown={handleKeydown} use:click={() => cleanup(true)}>
     {#if cancelIcon}
-      <svelte:component this={cancelIcon} size='2rem' strokeWidth='3'/>
+      <svelte:component this={cancelIcon} size='2rem' strokeWidth='3' aria-hidden='true'/>
     {/if}
     <span class:ml-5={cancelIcon} class:d-none={!cancelText}>{cancelText}</span>
     <div class='position-absolute left-0 bottom-0 progress-bar' style='width: {reversed ? Math.min(progress * 2, 100) : Math.max((progress - 50) * 2, 0)}%'></div>
@@ -91,6 +105,10 @@
 </div>
 
 <style>
+  button:focus-visible {
+    outline: 2px solid var(--tertiary-color);
+    outline-offset: 2px;
+  }
   .progress-bar {
     height: 2px;
     background: var(--warning-color);

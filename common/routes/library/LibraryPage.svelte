@@ -10,10 +10,10 @@
   import { cleanDumpFolders, rebuildLibrary, refreshIncoming, sweepOrphanedFiles } from '@/modules/library/LibraryIngest.js'
   import LibrarySection from '@/routes/library/components/LibrarySection.svelte'
   import LibraryLoading from '@/routes/library/components/LibraryLoading.svelte'
-  import { modal } from '@/modules/navigation.js'
+  import { modal, page } from '@/modules/navigation.js'
   import { debounce } from '@/modules/util.js'
   import { toast } from 'svelte-sonner'
-  import { Clapperboard, RefreshCw, RefreshCcw } from 'lucide-svelte'
+  import { Clapperboard, FolderOpen, RefreshCw, RefreshCcw, Settings } from 'lucide-svelte'
 
   let loading = true
   let sections = []
@@ -162,15 +162,19 @@
   {#if loading}
     <LibraryLoading />
   {/if}
-  <div class='library-hero px-30 py-30 d-flex align-items-end justify-content-between'>
+  <div class='library-hero px-20 px-md-30 py-20 py-md-30 d-flex flex-column flex-lg-row align-items-start align-items-lg-end justify-content-between'>
     <div>
       <div class='d-flex align-items-center mb-10'>
-        <Clapperboard size='2.8rem' class='mr-10' />
+        <Clapperboard size='2.8rem' class='mr-10 flex-shrink-0' />
         <h2 class='m-0'>Library</h2>
       </div>
-      <p class='m-0 text-muted wm-800'>Browse your managed downloads like an offline Home page. Everything here comes from the local library index under <b>{$settings.torrentPathNew}</b>.</p>
+      {#if $settings.torrentPathNew}
+        <p class='m-0 text-muted wm-800'>Browse your managed downloads like an offline Home page. Everything here comes from the local library index under <b class='text-break'>{$settings.torrentPathNew}</b>.</p>
+      {:else}
+        <p class='m-0 text-muted wm-800'>Browse your managed downloads like an offline Home page. Choose a download directory in Settings to index local media.</p>
+      {/if}
     </div>
-    <div class='d-flex flex-column flex-sm-row flex-wrap gap-10 mt-20 mt-md-0'>
+    <div class='library-actions d-flex flex-column flex-sm-row flex-wrap mt-20 mt-lg-0'>
       <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' on:click={rebuild}>
         <RefreshCw size='1.7rem' class='mr-10' />Update Library
       </button>
@@ -191,7 +195,25 @@
         <LibrarySection title={section.title} section={section.section} items={section.items} />
       {/each}
     {:else if !loading}
-      <div class='px-30 text-muted'>The library is empty. Start a download or update the library after adding files under the managed root.</div>
+      <div class='library-empty d-flex flex-column align-items-center justify-content-center text-center px-20 py-40 mx-20 mx-md-30 rounded-10'>
+        <FolderOpen size='4.2rem' class='text-muted mb-15 opacity-75' />
+        <h3 class='font-scale-22 font-weight-semi-bold text-white m-0 mb-10'>Your library is empty</h3>
+        <p class='text-muted m-0 mb-20 wm-600 font-scale-14'>
+          {#if $settings.torrentPathNew}
+            Start a download or run Update Library after adding files under <b class='text-break'>{$settings.torrentPathNew}</b>.
+          {:else}
+            No download root folder is configured yet. Open Settings to pick a folder where your downloads are stored.
+          {/if}
+        </p>
+        <div class='empty-actions d-flex flex-wrap justify-content-center'>
+          <button type='button' class='btn btn-primary d-flex align-items-center justify-content-center' on:click={rebuild}>
+            <RefreshCw size='1.6rem' class='mr-10' />Update Library
+          </button>
+          <button type='button' class='btn btn-secondary d-flex align-items-center justify-content-center' on:click={() => page.navigateTo(page.SETTINGS)}>
+            <Settings size='1.6rem' class='mr-10' />Open Settings
+          </button>
+        </div>
+      </div>
     {/if}
   </div>
 </div>
@@ -201,10 +223,23 @@
     background: linear-gradient(180deg, rgba(255,255,255,0.02) 0%, rgba(0,0,0,0) 20%);
   }
   .library-hero {
-    min-height: 18rem;
+    min-height: 16rem;
+    gap: 1.5rem;
     background:
       radial-gradient(circle at top right, rgba(34, 197, 94, 0.12), transparent 30%),
       radial-gradient(circle at top left, rgba(14, 165, 233, 0.1), transparent 35%);
+  }
+  .library-actions,
+  .empty-actions {
+    gap: 1rem;
+  }
+  .library-empty {
+    min-height: 28rem;
+    border: 1px dashed var(--dark-border-color);
+    background: hsla(var(--dark-color-light-hsl), 0.35);
+  }
+  .wm-600 {
+    max-width: 60rem;
   }
   .wm-800 {
     max-width: 80rem;

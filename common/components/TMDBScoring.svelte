@@ -15,9 +15,20 @@
     export let viewAnime = false;
     export let previewAnime = false;
 
+    const uid = Math.random().toString(36).slice(2, 9);
+    let triggerBtn;
     let scoringModal;
     const showModal = writable(false);
     $: setTimeout(() => $showModal && scoringModal?.focus());
+
+    function handleKeydown(event) {
+        if (event.key === "Escape" && $showModal) {
+            event.preventDefault();
+            event.stopPropagation();
+            showModal.set(false);
+            triggerBtn?.focus();
+        }
+    }
 
     let score = 0;
     let status = "NOT IN LIST";
@@ -165,13 +176,20 @@
     }
 </script>
 
+<svelte:window on:keydown={handleKeydown} />
+
 <div
-    class="score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}"
+    class="score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class || ''}"
     class:ml-10={!$$restProps.class}
 >
     <button
+        bind:this={triggerBtn}
         type="button"
-        id="tmdb-list-btn"
+        id="tmdb-list-btn-{uid}"
+        aria-label="List Editor"
+        aria-haspopup="dialog"
+        aria-expanded={$showModal}
+        title="List Editor"
         data-toggle="tooltip"
         data-placement={previewAnime ? "top-right" : "top"}
         data-target-breakpoint="md"
@@ -183,14 +201,18 @@
         use:click={() => toggleModal({ toggle: !$showModal })}
     >
         {#if tmdbProgress}
-            <PencilLine size="1.7rem" />
+            <PencilLine size="1.7rem" aria-hidden="true" />
         {:else}
-            <Bookmark size="1.7rem" />
+            <Bookmark size="1.7rem" aria-hidden="true" />
         {/if}
     </button>
 
     <div
         bind:this={scoringModal}
+        role="dialog"
+        aria-modal="false"
+        aria-label="List Editor"
+        tabindex="-1"
         class="modal tmdb-scoring position-absolute bg-very-dark shadow-lg rounded-3 p-20 z-30 {$showModal
             ? `visible`
             : `invisible`} {!previewAnime && !viewAnime
@@ -206,18 +228,19 @@
             <h5 class="font-weight-bold">List Editor</h5>
             <button
                 type="button"
+                aria-label="Close List Editor"
                 class="btn btn-square d-flex align-items-center justify-content-center"
-                use:click={() => toggleModal({ toggle: false })}
-                ><X size="1.7rem" strokeWidth="3" /></button
+                use:click={() => { toggleModal({ toggle: false }); triggerBtn?.focus(); }}
+                ><X size="1.7rem" strokeWidth="3" aria-hidden="true" /></button
             >
         </div>
         <div class="modal-body">
             <div class="form-group mb-15">
-                <label class="d-block mb-5" for="tmdb-status">Status</label>
+                <label class="d-block mb-5" for="tmdb-status-{uid}">Status</label>
                 <select
                     class="form-control bg-dark-light"
                     class:noList={status?.includes("NOT IN LIST")}
-                    id="tmdb-status"
+                    id="tmdb-status-{uid}"
                     required
                     bind:value={status}
                 >
@@ -234,14 +257,14 @@
             </div>
             {#if media.format === "TV"}
                 <div class="form-group">
-                    <label class="d-block mb-5" for="tmdb-episode"
+                    <label class="d-block mb-5" for="tmdb-episode-{uid}"
                         >Episode</label
                     >
                     <div class="d-flex">
                         <input
                             class="form-control bg-dark-light w-full"
                             type="number"
-                            id="tmdb-episode"
+                            id="tmdb-episode-{uid}"
                             bind:value={episode}
                             on:input={handleEpisodes}
                         />
@@ -255,11 +278,11 @@
                 </div>
             {/if}
             <div class="form-group">
-                <label class="d-block mb-5" for="tmdb-score">Your Score</label>
+                <label class="d-block mb-5" for="tmdb-score-{uid}">Your Score</label>
                 <input
                     class="w-full p-2 bg-dark-light"
                     type="range"
-                    id="tmdb-score"
+                    id="tmdb-score-{uid}"
                     min="0"
                     max="10"
                     bind:value={score}
@@ -281,14 +304,14 @@
                 <button
                     type="button"
                     class="btn btn-delete btn-secondary text-dark mr-20 font-weight-bold shadow-none d-flex align-items-center justify-content-center"
-                    use:click={() => toggleModal({ delete: true })}
+                    use:click={() => { toggleModal({ delete: true }); triggerBtn?.focus(); }}
                     ><span>Delete</span></button
                 >
             {/if}
             <button
                 type="button"
                 class="btn btn-save btn-secondary text-dark font-weight-bold shadow-none d-flex align-items-center justify-content-center"
-                use:click={() => toggleModal({ save: true })}
+                use:click={() => { toggleModal({ save: true }); triggerBtn?.focus(); }}
                 ><span>Save</span></button
             >
         </div>

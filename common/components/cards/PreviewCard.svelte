@@ -84,6 +84,7 @@
     <div class="ratio-16-9 w-full h-full clip-0">
       <SmartImage
         class="img-cover w-full h-full"
+        alt={anilistClient.title(media)}
         images={[
           media.bannerImage,
           ...(media.trailer?.id
@@ -101,6 +102,7 @@
             <div style="transition: opacity .3s" class:transparent={hide}>
               <SmartImage
                 class="position-absolute top-0 left-0 w-full h-full img-cover blur-6"
+                alt=""
                 images={[
                   `https://i.ytimg.com/vi/${media.trailer.id}/maxresdefault.jpg`,
                   `https://i.ytimg.com/vi/${media.trailer.id}/hqdefault.jpg`,
@@ -110,6 +112,8 @@
                 type="button"
                 class="position-absolute z-10 top-0 right-0 m-15 btn-square bg-transparent shadow-none border-0 rounded pointer mute"
                 style="filter: drop-shadow(0 0 .4rem hsla(var(--black-color-hsl), 1))"
+                aria-label={muted ? "Unmute trailer" : "Mute trailer"}
+                aria-pressed={!muted}
                 use:click={toggleMute}
               >
                 {#if muted}
@@ -149,15 +153,17 @@
         <button
           type="button"
           tabindex="-1"
+          aria-hidden="true"
           class="position-absolute preview-safe-area top-0 left-0 h-50 bg-transparent border-0 shadow-none not-reactive"
           use:click={() => {}}
         />
         <button
+          type="button"
           class="btn btn-secondary flex-grow-1 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center z-1"
           use:click={play}
           disabled={media.status === "NOT_YET_RELEASED"}
         >
-          <Play class="pr-10 z-10" fill="currentColor" size="2.2rem" />
+          <Play class="pr-10 z-10" fill="currentColor" size="2.2rem" aria-hidden="true" />
           {playButtonText}
         </button>
         {#if Helper.isAuthorized()}
@@ -165,7 +171,11 @@
         {/if}
         {#if Helper.isAniAuth()}
           <button
+            type="button"
             class="btn btn-square ml-10 d-flex align-items-center justify-content-center shadow-none border-0 z-1"
+            aria-label={media.isFavourite ? "Remove from favourites" : "Add to favourites"}
+            aria-pressed={!!media.isFavourite}
+            title={media.isFavourite ? "Unfavourite" : "Favourite"}
             data-toggle="tooltip"
             data-placement="top-right"
             data-target-breakpoint="md"
@@ -333,6 +343,7 @@
     will-change: transform, opacity, bottom;
     left: -100%;
     right: -100%;
+    max-width: calc(100vw - 1.6rem);
     translate: var(--preview-shift-x, 0px) 0px;
   }
   .preview-safe-area {

@@ -2,8 +2,8 @@
   import { Loader2 } from 'lucide-svelte'
 </script>
 
-<div class='library-loading d-flex flex-column align-items-center justify-content-center load-in'>
-  <Loader2 size='3.5rem' class='spin text-muted mb-15' />
+<div class='library-loading d-flex flex-column align-items-center justify-content-center load-in' role='status' aria-live='polite'>
+  <Loader2 size='3.5rem' class='spin text-muted mb-15' aria-hidden='true' />
   <div class='text-muted font-scale-16'>Loading Library...</div>
 </div>
 

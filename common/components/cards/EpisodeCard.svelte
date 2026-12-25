@@ -30,11 +30,11 @@
   let clicked = writable(false)
 
   /** @type {import('@/modules/al.d.ts').Media | null} */
-  let media
+  let media = data.media ? (mediaCache.value[data.media.id] || data.media) : null
   $: if (data.media && !media) {
-    media = mediaCache.value[data.media.id]
+    media = mediaCache.value[data.media.id] || data.media
   }
-  mediaCache.subscribe((value) => { if (value && (JSON.stringify(value[media?.id]) !== JSON.stringify(media))) media = value[media?.id] })
+  const unsubscribeCache = mediaCache.subscribe((value) => { if (value && media?.id && value[media.id] && (JSON.stringify(value[media.id]) !== JSON.stringify(media))) media = value[media.id] })
   $: checkForZero(media).then(_zeroEpisode => zeroEpisode = _zeroEpisode)
   $: episodeRange = episodesList.handleArray(data?.episode, data?.parseObject?.file_name)
   $: lastEpisode = (data?.episodeRange || data?.parseObject?.episodeRange)?.last || episodeRange?.last || (isValidNumber(data?.episode) && (data?.episode + (zeroEpisode ? 1 : 0))) || (media?.episodes === 1 && media?.episodes)
@@ -121,6 +121,7 @@
     sinceInterval.unref?.()
   })
   onDestroy(() => {
+    unsubscribeCache?.()
     document.removeEventListener('pointerup', handleOutsideClick)
     container?.removeEventListener?.('focusout', handleBlur)
     clearTimeouts()
@@ -128,15 +129,32 @@
   })
   $: if (preview) clearTimeout(focusTimeout)
   $: if (!preview) document.removeEventListener('pointerup', handleOutsideClick)
+
+  function handleCardKeydown(event) {
+    if (event.key === 'Escape' && preview) {
+      event.stopPropagation()
+      preview = false
+      ignoreFocus = false
+      prompt.set(false)
+      document.removeEventListener('pointerup', handleOutsideClick)
+    } else if (event.key === ' ' && event.target === container) {
+      event.preventDefault()
+      event.stopPropagation()
+      setClickState()
+    }
+  }
+
+  $: displayTitle = anilistClient.title(media) || data.parseObject?.anime_title || 'Episode'
+  $: displayEpTitle = data.episodeData?.title?.en || data.episodeData?.title?.['x-jat'] || data.episodeData?.title?.ja || data.episodeData?.title?.jp || ''
 </script>
 
-<div bind:this={container} class='d-flex p-20 pb-10 position-relative episode-card' class:mb-150={section} class:not-reactive={!$reactive} use:hoverClick={[setClickState, setHoverState, viewMedia]} on:focus={handleFocus}>
+<div bind:this={container} role='button' tabindex='0' class='d-flex p-15 p-md-20 pb-10 position-relative episode-card mw-full' class:mb-150={section} class:not-reactive={!$reactive} aria-label={`${displayTitle}${data.episode != null && !Array.isArray(data.episode) ? `, Episode ${data.episode}` : ''}`} use:hoverClick={[setClickState, setHoverState, viewMedia]} on:focus={handleFocus} on:keydown={handleCardKeydown}>
   {#if preview}
     <EpisodePreviewCard {data} {zeroEpisode} bind:prompt={$prompt} bind:element={previewCard} />
   {/if}
   <div class='item load-in d-flex flex-column h-full pointer content-visibility-auto' class:opacity-half={completed}>
     <div class='image h-200 w-full position-relative rounded overflow-hidden d-flex justify-content-between align-items-end text-white'>
-      <SmartImage class='cover-img cover-color w-full h-full position-absolute {!(data.episodeData?.image || media?.bannerImage) && media?.genres?.includes(`Hentai`) ? `cover-rotated cr-380` : ``}' color={media?.coverImage?.color || 'var(--tertiary-color)'} images={[episodeThumbnail, './404_episode.png']}/>
+      <SmartImage class='cover-img cover-color w-full h-full position-absolute {!(data.episodeData?.image || media?.bannerImage) && media?.genres?.includes(`Hentai`) ? `cover-rotated cr-380` : ``}' alt={displayTitle} color={media?.coverImage?.color || 'var(--tertiary-color)'} images={[episodeThumbnail, './404_episode.png']}/>
       {#if data.failed}
         <div class='pl-10 pt-10 z-10 position-absolute top-0 left-0 text-danger icon-shadow' title='Failed to resolve media'>
           <RefreshCwOff size='3rem' />
@@ -148,7 +166,7 @@
           {#if (data.episodeRange || data.parseObject?.episodeRange)}
             {media.duration * (((data.episodeRange || data.parseObject?.episodeRange).last - (data.episodeRange || data.parseObject?.episodeRange).first) + 1)}m
           {:else if episodeRange && isValidNumber(episodeRange.first) && isValidNumber(episodeRange.last)}
-            {media.duration * ((episodeRange.first - episodeRange.last) + 1)}m
+            {media.duration * ((episodeRange.last - episodeRange.first) + 1)}m
           {:else}
             {media.duration}m
           {/if}
@@ -166,15 +184,15 @@
     </div>
     <div class='row pt-15'>
       <div class='col pr-10'>
-        <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden'>
+        <div class='text-white font-weight-very-bold font-size-16 title overflow-hidden' title={displayTitle}>
           {#if media?.mediaListEntry?.status}
             <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={media.mediaListEntry.status} />
           {/if}
-          {anilistClient.title(media) || data.parseObject?.anime_title}
+          {displayTitle}
         </div>
-        <div class='text-muted font-size-12 title overflow-hidden'>
-          {#if data.episodeData?.title?.en || data.episodeData?.title?.['x-jat'] || data.episodeData?.title?.ja || data.episodeData?.title?.jp}
-            {data.episodeData?.title?.en || data.episodeData?.title?.['x-jat'] || data.episodeData?.title?.ja || data.episodeData?.title?.jp}
+        <div class='text-muted font-size-12 title overflow-hidden' title={displayEpTitle || undefined}>
+          {#if displayEpTitle}
+            {displayEpTitle}
           {:else if data.episode}
             {@const episode = (data.episodeRange || data.parseObject?.episodeRange)?.first || episodeRange?.first || data.episode}
             {#await episodesList.getKitsuEpisodes(media?.id) then mappings}
@@ -232,9 +250,16 @@
 </div>
 
 <style>
-  .episode-card:hover {
+  .episode-card:hover,
+  .episode-card:focus-visible,
+  .episode-card:focus-within {
     z-index: 30 !important;
     /* fixes transform scaling on click causing z-index issues */
+  }
+  .episode-card:focus-visible {
+    outline: 2px solid var(--tertiary-color);
+    outline-offset: -4px;
+    border-radius: 0.6rem;
   }
   .mt-3 {
     margin-top: 0.3rem;

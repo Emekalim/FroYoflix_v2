@@ -8,6 +8,12 @@
 
     let input = bindTo
     let invalid = false
+    let isFocused = false
+
+    $: if (!isFocused) {
+        input = bindTo
+        invalid = false
+    }
 
     /**
      * Clamps a numeric value to a given minimum and maximum range.
@@ -17,6 +23,10 @@
      */
     function clamp(value) {
         return Math.min(Math.max(value, min), max)
+    }
+
+    function handleFocus() {
+        isFocused = true
     }
 
     /**
@@ -29,10 +39,12 @@
      * @param {FocusEvent} event - The blur event triggered when the input loses focus.
      */
     function handleBlur(event) {
+        isFocused = false
         const value = parseInt(event.target.value, 10)
         if (isValidNumber(value)) bindTo = clamp(value)
         else bindTo = min
         input = bindTo
+        invalid = false
     }
 
     /**
@@ -47,6 +59,7 @@
 </script>
 
 <input
+    {...$$restProps}
     type='number'
     inputmode='numeric'
     pattern='[0-9]*'
@@ -54,13 +67,19 @@
     max={max}
     step={step}
     value={input}
+    aria-invalid={invalid ? 'true' : undefined}
+    on:focus={handleFocus}
     on:blur={handleBlur}
     on:input={handleInput}
-    class={`${$$restProps.class} ${invalid ? 'invalid' : ''}`}
+    class={`${$$restProps.class || ''} ${invalid ? 'invalid' : ''}`}
 />
 
 <style>
     .invalid {
-        box-shadow: inset 0 0 0 .4rem var(--danger-color-dim) !important;
+        box-shadow: inset 0 0 0 .2rem var(--danger-color) !important;
+    }
+    input:focus-visible {
+        outline: 2px solid var(--tertiary-color);
+        outline-offset: 1px;
     }
 </style>

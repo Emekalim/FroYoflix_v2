@@ -190,15 +190,39 @@
     detachClampResize();
     resetPreviewClamp();
   }
+  function handleCardKeydown(event) {
+    if (event.key === "Escape" && preview) {
+      event.stopPropagation();
+      preview = false;
+      ignoreFocus = false;
+      document.removeEventListener("pointerup", handleOutsideClick);
+    } else if (event.key === " " && event.target === container) {
+      event.preventDefault();
+      event.stopPropagation();
+      viewMedia();
+    }
+  }
+
+  $: cardTitle = anilistClient.title(media);
+  $: cardAriaLabel = [
+    cardTitle,
+    formatMap[media?.format],
+    media?.seasonYear || "",
+    airingInfo?.episode ? `${airingInfo.episode} ${airingInfo.time || ""}`.trim() : "",
+  ].filter(Boolean).join(", ");
 </script>
 
 <div
   bind:this={container}
+  role="button"
+  tabindex="0"
   class="d-flex p-md-20 p-15 position-relative small-card-ct {$reactive
     ? ``
     : `not-reactive`}"
+  aria-label={cardAriaLabel}
   use:hoverClick={[viewMedia, setHoverState, altViewMedia]}
   on:focus={handleFocus}
+  on:keydown={handleCardKeydown}
 >
   {#if preview}
     <PreviewCard {media} {type} {_variables} bind:element={previewCard} />
@@ -229,10 +253,11 @@
       >
       <SmartImage
         class="cover-img cover-color cover-ratio w-full rounded"
-        color={media.coverImage.color || "var(--tertiary-color)"}
+        alt={cardTitle}
+        color={media?.coverImage?.color || "var(--tertiary-color)"}
         images={[
-          media.coverImage.extraLarge,
-          media.coverImage?.medium,
+          media?.coverImage?.extraLarge,
+          media?.coverImage?.medium,
           "./404_cover.png",
         ]}
       />
@@ -265,6 +290,7 @@
     <div
       class="text-white font-weight-very-bold font-size-16 title overflow-hidden"
       class:mb-10={type || type === 0}
+      title={cardTitle}
     >
       {#if media.mediaListEntry?.status}
         <div
@@ -273,7 +299,7 @@
           title={media.mediaListEntry.status}
         />
       {/if}
-      {anilistClient.title(media)}
+      {cardTitle}
     </div>
     <div
       class="d-flex flex-row mt-auto font-weight-medium justify-content-between w-full text-muted"
@@ -338,9 +364,16 @@
     padding: 0.35rem 0.9rem;
     box-shadow: 0 0.2rem 0.5rem hsla(var(--black-color-hsl), 0.2);
   }
-  .small-card-ct:hover {
+  .small-card-ct:hover,
+  .small-card-ct:focus-visible,
+  .small-card-ct:focus-within {
     z-index: 30;
     /* fixes transform scaling on click causing z-index issues */
+  }
+  .small-card-ct:focus-visible {
+    outline: 2px solid var(--tertiary-color);
+    outline-offset: -4px;
+    border-radius: 0.6rem;
   }
   .title {
     display: -webkit-box;

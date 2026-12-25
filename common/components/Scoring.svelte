@@ -17,9 +17,20 @@
   export let viewAnime = false
   export let previewAnime = false
 
+  const uid = Math.random().toString(36).slice(2, 9)
+  let triggerBtn
   let scoringModal
   const showModal = writable(false)
   $: setTimeout(() => $showModal && scoringModal?.focus())
+
+  function handleKeydown (event) {
+    if (event.key === 'Escape' && $showModal) {
+      event.preventDefault()
+      event.stopPropagation()
+      showModal.set(false)
+      triggerBtn?.focus()
+    }
+  }
 
   let score = 0
   let status = 'NOT IN LIST'
@@ -188,24 +199,26 @@
 </script>
 
 
-<div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class}' class:ml-10={!$$restProps.class}>
-  <button type='button' id='list-btn' data-toggle='tooltip' data-placement={previewAnime ? 'top-right' : 'top'} data-target-breakpoint='md' data-title='List Editor' class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} use:click={() => toggleModal({ toggle: !$showModal })} disabled={!Helper.isAuthorized()}>
+<svelte:window on:keydown={handleKeydown} />
+
+<div class='score-dropdown {viewAnime ? `z-10` : `z-1`} {$$restProps.class || ""}' class:ml-10={!$$restProps.class}>
+  <button bind:this={triggerBtn} type='button' id='list-btn-{uid}' aria-label='List Editor' aria-haspopup='dialog' aria-expanded={$showModal} title='List Editor' data-toggle='tooltip' data-placement={previewAnime ? 'top-right' : 'top'} data-target-breakpoint='md' data-title='List Editor' class='btn scoring-btn font-size-{viewAnime ? `20 btn-lg` : `16`} btn-square shadow-none border-0 d-flex align-items-center justify-content-center' class:bg-dark-light={!previewAnime} use:click={() => toggleModal({ toggle: !$showModal })} disabled={!Helper.isAuthorized()}>
     {#if media?.mediaListEntry}
-      <PencilLine size='1.7rem' />
+      <PencilLine size='1.7rem' aria-hidden='true' />
     {:else}
-      <Bookmark size='1.7rem' />
+      <Bookmark size='1.7rem' aria-hidden='true' />
     {/if}
   </button>
   {#if Helper.isAuthorized()}
-    <div bind:this={scoringModal} class='modal scoring position-absolute bg-very-dark shadow-lg rounded-3 p-20 z-30 {$showModal ? `visible` : `invisible`} {!previewAnime && !viewAnime ? `banner ${SUPPORTS.isAndroid ? `ml--255` : ``}` : !previewAnime ? `viewAnime` : `previewAnime`} {(!previewAnime || !viewAnime) ? `w-auto h-auto` : ``}' use:click={() => {}}>
+    <div bind:this={scoringModal} role='dialog' aria-modal='false' aria-label='List Editor' tabindex='-1' class='modal scoring position-absolute bg-very-dark shadow-lg rounded-3 p-20 z-30 {$showModal ? `visible` : `invisible`} {!previewAnime && !viewAnime ? `banner ${SUPPORTS.isAndroid ? `ml--255` : ``}` : !previewAnime ? `viewAnime` : `previewAnime`} {(!previewAnime || !viewAnime) ? `w-auto h-auto` : ``}' use:click={() => {}}>
       <div class='d-flex justify-content-between align-items-center mb-2'>
         <h5 class='font-weight-bold'>List Editor</h5>
-        <button type='button' class='btn btn-square d-flex align-items-center justify-content-center' use:click={() => toggleModal({ toggle: false })}><X size='1.7rem' strokeWidth='3'/></button>
+        <button type='button' aria-label='Close List Editor' class='btn btn-square d-flex align-items-center justify-content-center' use:click={() => { toggleModal({ toggle: false }); triggerBtn?.focus() }}><X size='1.7rem' strokeWidth='3' aria-hidden='true'/></button>
       </div>
       <div class='modal-body'>
         <div class='form-group mb-15'>
-          <label class='d-block mb-5' for='status'>Status</label>
-          <select class='form-control bg-dark-light' class:noList={status?.includes('NOT IN LIST')} id='status' required bind:value={status}>
+          <label class='d-block mb-5' for='status-{uid}'>Status</label>
+          <select class='form-control bg-dark-light' class:noList={status?.includes('NOT IN LIST')} id='status-{uid}' required bind:value={status}>
             <option value='NOT IN LIST' selected disabled hidden>Not on List</option>
             <option value='CURRENT'>Watching</option>
             <option value='PLANNING'>Planning</option>
@@ -216,17 +229,17 @@
           </select>
         </div>
         <div class='form-group'>
-          <label class='d-block mb-5' for='episode'>Episode</label>
+          <label class='d-block mb-5' for='episode-{uid}'>Episode</label>
           <div class='d-flex'>
-            <input class='form-control bg-dark-light w-full' type='number' id='episode' bind:value={episode} on:input={handleEpisodes} />
+            <input class='form-control bg-dark-light w-full' type='number' id='episode-{uid}' bind:value={episode} on:input={handleEpisodes} />
             <div>
               <span class='total-episodes position-absolute text-right pointer-events-none'>/ {totalEpisodes}</span>
             </div>
           </div>
         </div>
         <div class='form-group'>
-          <label class='d-block mb-5' for='score'>Your Score</label>
-          <input class='w-full p-2 bg-dark-light' type='range' id='score' min='0' max='10' bind:value={score} />
+          <label class='d-block mb-5' for='score-{uid}'>Your Score</label>
+          <input class='w-full p-2 bg-dark-light' type='range' id='score-{uid}' min='0' max='10' bind:value={score} />
           <div class='d-flex justify-content-center'>
             {#if score !== 0}
               <span class='text-center text-decoration-underline font-weight-bold'>{score}</span>
@@ -238,9 +251,9 @@
       </div>
       <div class='d-flex justify-content-center'>
         {#if !status.includes('NOT IN LIST') && media?.mediaListEntry}
-          <button type='button' class='btn btn-delete btn-secondary text-dark mr-20 font-weight-bold shadow-none d-flex align-items-center justify-content-center' use:click={() => toggleModal({ delete: true })}><span>Delete</span></button>
+          <button type='button' class='btn btn-delete btn-secondary text-dark mr-20 font-weight-bold shadow-none d-flex align-items-center justify-content-center' use:click={() => { toggleModal({ delete: true }); triggerBtn?.focus() }}><span>Delete</span></button>
         {/if}
-        <button type='button' class='btn btn-save btn-secondary text-dark font-weight-bold shadow-none d-flex align-items-center justify-content-center' use:click={() => toggleModal({ save: true })}><span>Save</span></button>
+        <button type='button' class='btn btn-save btn-secondary text-dark font-weight-bold shadow-none d-flex align-items-center justify-content-center' use:click={() => { toggleModal({ save: true }); triggerBtn?.focus() }}><span>Save</span></button>
       </div>
     </div>
   {/if}
