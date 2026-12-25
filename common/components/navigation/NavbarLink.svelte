@@ -15,18 +15,30 @@
   let hovering = false
   let supportsHover = false
   onMount(() => supportsHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches)
+
+  function handleKeyDown(e) {
+    if (e.key === ' ' && !e.repeat) {
+      e.preventDefault()
+      _click(e)
+    }
+  }
+
+  $: isActive = _modal ? _modal === modal.focused : (_page != null && (!$modal || !modal.length) && $page === _page)
 </script>
 
-<div role='button' tabindex='0' class='navbar-link navbar-link-with-icon pointer overflow-hidden mx-auto flex-shrink-0 {css}' title={text}
+<div role='button' tabindex='0' class='navbar-link navbar-link-with-icon pointer overflow-hidden d-flex align-items-center justify-content-center {css}' title={text}
+     aria-label={text || undefined}
+     aria-current={!_modal && _page != null && isActive ? 'page' : undefined}
      on:mouseenter={() => { if (supportsHover) hovering = true }}
      on:mouseleave={() => { if (supportsHover) hovering = false }}
      on:focus={(e) => { if (e.relatedTarget != null) hovering = true }}
      on:blur={() => { hovering = false }}
      on:pointerdown={() => { if (!supportsHover) hovering = false }}
+     on:keydown={handleKeyDown}
      use:click={_click}
      on:contextmenu|preventDefault={rbClick}>
-  <span class='rounded d-flex'>
-    <slot active={!_modal ? ((!$modal || !modal.length) && $page === _page) : _modal === modal.focused} {hovering}>{icon}</slot>
+  <span class='rounded d-flex align-items-center justify-content-center'>
+    <slot active={isActive} {hovering}>{icon}</slot>
   </span>
 </div>
 
@@ -59,13 +71,17 @@
   }
 
   .navbar-link:focus-visible {
-    outline: none !important;
+    outline: .2rem solid var(--tertiary-color-light) !important;
+    outline-offset: -.2rem;
     box-shadow: none !important;
   }
 
   .navbar-link {
+    flex: 1 1 0;
+    min-width: 0;
     font-size: 1.4rem;
-    padding: 0.75rem;
-    height: 5.5rem;
+    padding: 0.45rem;
+    height: 5.2rem;
+    min-height: 4.4rem;
   }
 </style>

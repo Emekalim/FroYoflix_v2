@@ -59,8 +59,8 @@
   import ExtensionTab from '@/routes/settings/tabs/ExtensionTab.svelte'
   import TorrentPage from '@/routes/torrentManager/TorrentPage.svelte'
   import { status } from '@/modules/networking.js'
-  import { modal } from '@/modules/navigation.js'
-  import { AppWindow, Puzzle, User, Heart, Logs, Play, Rss, Download, LayoutDashboard } from 'lucide-svelte'
+  import { page, modal } from '@/modules/navigation.js'
+  import { AppWindow, Puzzle, User, Heart, Logs, Play, Rss, Activity, CalendarDays, Users, LayoutDashboard } from 'lucide-svelte'
 
   export let statusTransition = false
   export let miniplayerPadding = ''
@@ -75,9 +75,8 @@
       icon: Rss
     },
     torrents: {
-      name: 'Torrents',
-      icon: Download,
-      substitute: true
+      name: 'Jobs',
+      icon: Activity
     },
     interface: {
       name: 'Interface',
@@ -86,6 +85,18 @@
     extensions: {
       name: 'Extensions',
       icon: Puzzle
+    },
+    schedule: {
+      name: 'Schedule',
+      icon: CalendarDays,
+      action: () => page.navigateTo(page.SCHEDULE),
+      substitute: true
+    },
+    watchTogether: {
+      name: 'Watch Together',
+      icon: Users,
+      action: () => page.navigateTo(page.WATCH_TOGETHER),
+      substitute: true
     },
     login: {
       name: 'Profiles',
@@ -122,9 +133,9 @@
 
 <Tabs>
   <div class='d-flex w-full h-full position-relative settings root flex-md-row flex-column' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-lg-28px={SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
-    <div class='d-flex flex-column h-lg-full bg-dark position-absolute position-lg-relative bb-10 w-full w-lg-300 z-10 flex-lg-shrink-0'>
+    <nav class='d-flex flex-column h-lg-full bg-dark position-absolute position-lg-relative bb-10 w-full w-lg-300 z-10 flex-lg-shrink-0' aria-label='Settings categories'>
       <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block'>Settings</div>
-      <div class='mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row justify-content-center justify-content-lg-start align-items-center align-items-lg-start'>
+      <div class='settings-nav mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row flex-nowrap overflow-x-auto overflow-x-lg-visible scrollbar-none align-items-center align-items-lg-start w-full'>
         {#each Object.values(groups) as group}
           <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} let:active>
             {@const isActive = ((!$modal || !modal.length) && active) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
@@ -138,7 +149,7 @@
         <p class='text-muted px-20 pb-10 m-0'>If you don't know what settings do what, use defaults.</p>
         <p class='text-muted px-20 m-0 mb-lg-20'>{version ? `v${version}` : ``} {platformMap[VERSION.platform] || 'dev'} {VERSION.arch || 'dev'} {capitalize(VERSION.session) || ''}</p>
       </div>
-    </div>
+    </nav>
     <div class='mt-75 mt-lg-0 w-full overflow-y-auto overflow-y-md-hidden'>
       <div class='shadow-overlay d-lg-none' />
       <Tab>
@@ -186,6 +197,8 @@
           </div>
         </div>
       </Tab>
+      <Tab /> <!-- Skip Schedule Tab -->
+      <Tab /> <!-- Skip Watch Together Tab -->
       <Tab/> <!-- Skip Profile Tab -->
       <Tab>
         <div class='root h-full w-full overflow-y-md-auto p-20 pt-5'>
@@ -233,7 +246,25 @@
     margin-top: -1.6rem;
     z-index: 1;
   }
+  .settings-nav {
+    -webkit-overflow-scrolling: touch;
+    justify-content: flex-start;
+  }
+  @media (min-width: 576px) and (max-width: 992px) {
+    .settings-nav {
+      justify-content: safe center;
+    }
+  }
+  .settings-nav > :global(.tab-label) {
+    flex-shrink: 0;
+  }
   .bb-10 {
     border-bottom: .10rem var(--border-color-sp) solid !important;
+  }
+  @media (min-width: 993px) {
+    nav.bb-10 {
+      border-bottom: none !important;
+      border-right: .10rem var(--border-color-sp) solid !important;
+    }
   }
 </style>

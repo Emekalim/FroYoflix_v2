@@ -31,6 +31,8 @@
     Heart,
     Home,
     Search,
+    CalendarDays,
+    Users,
     ListVideo,
     History,
     TvMinimalPlay,
@@ -57,9 +59,10 @@
   });
 </script>
 
-<div
+<nav
   class="sidebar z-80 d-md-block"
   class:animated={$settings.expandingSidebar}
+  aria-label="Primary navigation"
 >
   <div
     class="z--1 pointer-events-none h-full bg-dark position-absolute"
@@ -89,6 +92,7 @@
         <SidebarLink
           click={goBack}
           icon="moveleft"
+          ariaLabel="Go back"
           css="p-0 m-0 ml-5 h-auto w-30"
           innerCss="rounded-left-block"
         >
@@ -102,6 +106,7 @@
         <SidebarLink
           click={goForward}
           icon="moveright"
+          ariaLabel="Go forward"
           css="p-0 m-0 h-auto w-30"
           innerCss="rounded-right-block"
         >
@@ -120,7 +125,7 @@
         tabindex="-1"
         class="m-5 pointer d-sm-h-none"
         style="width: 6rem; height: 6rem"
-        alt="ico"
+        alt="FroYo Home"
         use:click={() => page.navigateTo(page.HOME)}
       />
     {/if}
@@ -165,6 +170,36 @@
         class="flex-shrink-0 p-5 m-5 rounded"
         stroke-width="2.5"
         stroke="currentColor"
+        color={active ? "currentColor" : "var(--gray-color-very-dim)"}
+      />
+    </SidebarLink>
+    <SidebarLink
+      click={() => page.navigateTo(page.SCHEDULE)}
+      _page={page.SCHEDULE}
+      icon="schedule"
+      text="Schedule"
+      css="d-sm-h-none"
+      let:active
+    >
+      <CalendarDays
+        size={btnSize}
+        class="flex-shrink-0 p-5 m-5 rounded"
+        strokeWidth="2.5"
+        color={active ? "currentColor" : "var(--gray-color-very-dim)"}
+      />
+    </SidebarLink>
+    <SidebarLink
+      click={() => page.navigateTo(page.WATCH_TOGETHER)}
+      _page={page.WATCH_TOGETHER}
+      icon="watch_together"
+      text="Watch Together"
+      css="d-sm-h-none"
+      let:active
+    >
+      <Users
+        size={btnSize}
+        class="flex-shrink-0 p-5 m-5 rounded"
+        strokeWidth="2.5"
         color={active ? "currentColor" : "var(--gray-color-very-dim)"}
       />
     </SidebarLink>
@@ -344,7 +379,7 @@
       </SidebarLink>
     {/if}
   </div>
-</div>
+</nav>
 
 <style>
   .sidebar .animate :global(.donate) {

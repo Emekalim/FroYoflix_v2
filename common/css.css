@@ -41,8 +41,8 @@
   --dm-shadow: 0px 4px 7px hsla(var(--black-color-hsl), 0.25);
   --gray-color-base-hue: 216;
   --gray-color-light: hsl(var(--gray-color-light-hsl));
-  --gray-color-light-hsl: var(--gray-color-base-hue), 10%, 28%;
-  --gray-color-very-dim-hsl: var(--gray-color-base-hue), var(--gray-color-base-saturation), 35%;
+  --gray-color-light-hsl: var(--gray-color-base-hue), 10%, 42%;
+  --gray-color-very-dim-hsl: var(--gray-color-base-hue), var(--gray-color-base-saturation), 55%;
   --green-color-base-hue: 106;
   --green-color-base-saturation: 100%;
   --green-color-hsl: var(--green-color-base-hue), var(--green-color-base-saturation), 27%;
@@ -60,7 +60,7 @@
   --warning-color: hsl(var(--warning-color-hsl)) !important;
   --warning-color-dim-hsl: var(--warning-color-base-hue), var(--warning-color-base-saturation), 31%;
   --warning-color-dim: hsl(var(--warning-color-dim-hsl)) !important;
-  --warning-color-very-dim-hsl: var(--warning-color-base-hue), var(--warning-color-base-saturation), 19%;
+  --warning-color-very-dim-hsl: var(--warning-color-base-hue), var(--warning-color-base-saturation), 12%;
   --warning-color-very-dim: hsl(var(--warning-color-very-dim-hsl)) !important;
   --error-color-hue: 0deg;
   --error-color-saturation: 89%;
@@ -710,6 +710,26 @@ body {
 .gap-5 {
   gap: 0.5rem;
 }
+.gap-10 {
+  gap: 1rem;
+}
+
+.skip-link {
+  position: fixed;
+  top: -100%;
+  left: 1rem;
+  z-index: 200;
+  padding: 0.8rem 1.4rem;
+  background: var(--primary-color);
+  color: var(--dark-color);
+  font-weight: 700;
+  border-radius: 0.5rem;
+  text-decoration: none;
+  transition: top 0.15s ease;
+}
+.skip-link:focus-visible {
+  top: 1rem;
+}
 
 .btn:disabled {
   opacity: 0.3 !important;
@@ -736,9 +756,9 @@ img[src=''], img[src=' '] {
 }
 
 *:focus-visible {
-  outline: none;
+  outline: .2rem solid var(--tertiary-color-light);
+  outline-offset: .1rem;
   border-radius: .5rem;
-  box-shadow: inset 0 0 0 .4rem var(--tertiary-color) !important;
 }
 
 @media (hover: none), (pointer: coarse) {
@@ -766,7 +786,8 @@ img[src=''], img[src=' '] {
 }
 
 .btn-secondary:focus-visible {
-  box-shadow: inset 0 0 0 1.5px var(--black-color) !important;
+  outline: .2rem solid var(--tertiary-color-light) !important;
+  outline-offset: .1rem;
 }
 
 .modal-soft-ellipse {
@@ -1061,5 +1082,27 @@ img[src=''], img[src=' '] {
   }
   .long-input:not([disabled]):hover {
     scale: 1.01;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html, body {
+    scroll-behavior: auto !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+  button:not([disabled]):hover,
+  input:not([disabled]):hover,
+  .form-control:not([disabled]):hover,
+  .input-group:hover,
+  .custom-switch:not([disabled]):hover,
+  .progressive:not([disabled]):hover,
+  .icon:not([disabled]):hover > svg,
+  .button:not([disabled]):hover > svg {
+    scale: 1 !important;
   }
 }

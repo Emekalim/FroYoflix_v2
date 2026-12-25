@@ -177,6 +177,7 @@
       {#if showTmdbKey}
         <input
           type='text'
+          aria-label='TMDB API key'
           class='form-control bg-dark'
           style='width: 22rem;'
           bind:value={tmdbInput}
@@ -185,14 +186,15 @@
       {:else}
         <input
           type='password'
+          aria-label='TMDB API key'
           class='form-control bg-dark'
           style='width: 22rem;'
           bind:value={tmdbInput}
           placeholder={settings.tmdbApiKey ? '••••••••••••••••' : 'Enter your TMDB API key'}
         />
       {/if}
-      <button type='button' use:click={() => showTmdbKey = !showTmdbKey} class='btn btn-link px-10 text-muted'>
-        <svelte:component this={showTmdbKey ? EyeOff : Eye} size='1.6rem' />
+      <button type='button' aria-label={showTmdbKey ? 'Hide TMDB API key' : 'Show TMDB API key'} aria-pressed={showTmdbKey} use:click={() => showTmdbKey = !showTmdbKey} class='btn btn-link px-10 text-muted'>
+        <svelte:component this={showTmdbKey ? EyeOff : Eye} size='1.6rem' aria-hidden='true' />
       </button>
     </div>
     <div class='d-flex mt-5'>
@@ -265,28 +267,31 @@
           View Release Notes
         </button>
       </div>
-      <div class='d-flex flex-column flex-md-row' class:d-none={$updaterState.phase !== 'available' && $updaterState.phase !== 'downloaded'}>
-        <button
-          type='button'
-          use:click={() => dismissUpdate('remind-later')}
-          class='btn btn-link text-left px-0 mt-5'
-        >
-          Remind Me Later
-        </button>
-        <button
-          type='button'
-          use:click={() => dismissUpdate('skip-version')}
-          class='btn btn-link text-danger text-left px-0 mt-5 ml-md-10'
-          class:d-none={$updaterState.phase !== 'available'}
-        >
-          Skip This Version
-        </button>
-      </div>
+      {#if $updaterState.phase === 'available' || $updaterState.phase === 'downloaded'}
+        <div class='d-flex flex-column flex-md-row'>
+          <button
+            type='button'
+            use:click={() => dismissUpdate('remind-later')}
+            class='btn btn-link text-left px-0 mt-5'
+          >
+            Remind Me Later
+          </button>
+          {#if $updaterState.phase === 'available'}
+            <button
+              type='button'
+              use:click={() => dismissUpdate('skip-version')}
+              class='btn btn-link text-danger text-left px-0 mt-5 ml-md-10'
+            >
+              Skip This Version
+            </button>
+          {/if}
+        </div>
+      {/if}
     </div>
   </SettingCard>
   <SettingCard title='Exit Action' description='Choose the functionality of the close button for the app. You can choose to receive a Prompt to Minimize or Exit, default to Minimize, or default to Exiting the app.'>
     <div>
-      <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.closeAction}>
+      <select aria-label='Exit action' class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.closeAction}>
         <option value='Prompt'>Prompt</option>
         <option value='Minimize'>Minimize</option>
         <option value='Close'>Exit</option>
@@ -296,24 +301,24 @@
 {/if}
 <SettingCard title='Query Complexity' description="Complex queries result in slower loading times but help in reducing the chances of hitting AniList's rate limit. Simple queries split up the requests into multiple queries which are requested as needed.">
   <div>
-    <select class='form-control bg-dark mw-180 w-180 text-truncate' bind:value={settings.queryComplexity}>
+    <select aria-label='Query complexity' class='form-control bg-dark mw-180 w-180 text-truncate' bind:value={settings.queryComplexity}>
       <option value='Complex'>Complex (slow)</option>
       <option value='Simple'>Simple (fast)</option>
     </select>
   </div>
 </SettingCard>
 <SettingCard title='Reset Notifications' description='Resets all notifications that have been cached, this is not recommended unless you are experiencing issues. This will also reset the last time you have been notified, so expect previous notifications to appear again.'>
-  <ConfirmButton click={() => cache.resetNotifications()} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets Your Notifications Within The App'>
+  <ConfirmButton click={() => cache.resetNotifications()} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets Your Notifications Within The App'>
     <span class='text-truncate'>Reset Notifications</span>
   </ConfirmButton>
 </SettingCard>
 <SettingCard title='Reset History' description='Resets all history data that has been cached, this is not recommended unless you are experiencing issues. You will lose your local episode progress, subtitle choices, volume boost, and magnet links history.'>
-  <ConfirmButton click={() => cache.resetHistory()} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets Your Episode Progress, Subtitle Choices, Volume Boost, Magnet Link History, Manually Corrected Series, and More'>
+  <ConfirmButton click={() => cache.resetHistory()} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets Your Episode Progress, Subtitle Choices, Volume Boost, Magnet Link History, Manually Corrected Series, and More'>
     <span class='text-truncate'>Reset History</span>
   </ConfirmButton>
 </SettingCard>
 <SettingCard title='Reset Caches' description='Resets everything the app has cached, this is not recommended unless you are experiencing issues. Caching speeds up load times and decreases down time. This does not reset the notifications or history cache. THIS WILL FORCE RESTART THE APP!'>
-  <ConfirmButton click={() => cache.resetCaches()} class='btn btn-primary mt-5 d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets All Cached Media And Queries... This Will Cause The App To Restart!'>
+  <ConfirmButton click={() => cache.resetCaches()} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' primaryClass='px-30' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block' dataToggle='tooltip' dataPlacement='top' dataTitle='Resets All Cached Media And Queries... This Will Cause The App To Restart!'>
     <span class='text-truncate'>Reset Caches</span>
   </ConfirmButton>
 </SettingCard>
@@ -329,7 +334,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Debug Settings</h4>
 <SettingCard title='Logging Levels' description='Enable logging of specific parts of the app.{!SUPPORTS.isAndroid ? ` These logs are saved to ${VERSION.platform === `win32` ? `%appdata%` : `~/config`}/FroYo/logs/main.log.` : ``}'>
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={$debugStore}>
+  <select aria-label='Logging levels' class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={$debugStore}>
     <option value='' selected>None</option>
     <option value='*'>All</option>
     <option value='ui:*'>Interface</option>
@@ -339,7 +344,7 @@
   </select>
 </SettingCard>
 <SettingCard title='Toast Levels' description='Changes what toasts are shown in the app, limiting what toasts are shown could be useful if an api is down to prevent spam.'>
-  <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.toasts}>
+  <select aria-label='Toast levels' class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.toasts}>
     <option value='All' selected>All</option>
     <option value='Warnings / Successes'>Warnings / Successes</option>
     <option value='Errors'>Errors</option>
@@ -349,7 +354,7 @@
 <SettingCard title='App and Device Info' description='Copy app and device debug info and capabilities, such as GPU information, GPU capabilities, version information and settings to clipboard.'>
   <button type='button' use:click={() => IPC.emit('get-device-info')} class='btn btn-primary d-flex align-items-center justify-content-center'><span class='text-truncate'>Copy To Clipboard</span></button>
 </SettingCard>
-<SettingCard title='Log Output' description='Export logs to a selection location or reset the log file. Once you enable a logging level you can use this to quickly get the created logs instead of navigating to the log file in directories.'>
+<SettingCard title='Log Output' description='Export logs to a selected location or reset the log file. Once you enable a logging level you can use this to quickly get the created logs instead of navigating to the log file in directories.'>
   <div class='d-inline-flex flex-column'>
     <button type='button' use:click={() => IPC.emit('get-log-contents')} class='btn btn-primary d-flex align-items-center justify-content-center px-40'><span class='text-truncate'>Export Logs</span></button>
     <ConfirmButton click={() => IPC.emit('reset-log-contents')} class='btn btn-danger mt-5 d-flex align-items-center justify-content-center' confirmText='Confirm Reset' confirmClass='btn-danger-dim long-button' cancelClass='btn-secondary long-button' actionClass='d-inline-flex d-md-block'>

@@ -65,7 +65,7 @@
   </div>
 </SettingCard>
 <SettingCard title='Torrent Quality' description="What quality to use when trying to find torrents. None might rarely find less results than specific qualities. This doesn't exclude other qualities from being found like 4K or weird DVD resolutions.">
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.rssQuality}>
+  <select aria-label='Preferred torrent quality' class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.rssQuality}>
     <option value='1080' selected>1080p</option>
     <option value='720'>720p</option>
     <option value='540'>540p</option>
@@ -74,7 +74,7 @@
   </select>
 </SettingCard>
 <SettingCard title='Torrent Order' description='Sorts the results by the preferred order. The auto-selected torrent will still consider your Preferred Audio setting.'>
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.torrentSort}>
+  <select aria-label='Torrent sort order' class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.torrentSort}>
     <option value='seeders' selected>Seeders</option>
     <option value='smallest' selected>Smallest</option>
     <option value='new' selected>Newest</option>
@@ -84,7 +84,7 @@
   </select>
 </SettingCard>
 <SettingCard title='Preferred Audio' description='Prioritizes torrents matching your preferred language. Playback uses the media’s declared default track when available.'>
-  <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.audioLanguage}>
+  <select aria-label='Preferred audio language' class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.audioLanguage}>
     <option value='eng'>English</option>
     <option value='jpn' selected>Japanese</option>
     <option value='chi'>Chinese</option>
@@ -123,7 +123,7 @@
           <option value='Judas'>Judas</option>
         </datalist>
         <div class='input-group-append'>
-          <button type='button' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
+          <button type='button' aria-label='Remove preferred provider {i + 1}' title='Remove provider' use:click={() => { settings.torrentProvider.splice(i, 1); settings.torrentProvider = settings.torrentProvider }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' aria-hidden='true' /></button>
         </div>
       </div>
     {/each}
@@ -132,9 +132,9 @@
 </SettingCard>
 
 <h4 class='mb-10 font-weight-bold'>Extension Settings</h4>
-<div class='d-flex bg-dark-light rounded-3 p-4 mw-300 mb-20'>
-  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-primary={mainTab} class:bg-transparent={!mainTab} use:click={()=> { mainTab = true }}>Extensions</button>
-  <button type='button' class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-primary={!mainTab} class:bg-transparent={mainTab} use:click={()=> { mainTab = false }}>Sources</button>
+<div class='d-flex bg-dark-light rounded-3 p-4 mw-300 mb-20' role='tablist' aria-label='Extension views'>
+  <button type='button' role='tab' aria-selected={mainTab} class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-primary={mainTab} class:bg-transparent={!mainTab} use:click={() => { mainTab = true }}>Extensions</button>
+  <button type='button' role='tab' aria-selected={!mainTab} class='btn w-150 rounded-3 shadow-none border-0 overflow-hidden text-truncate font-scale-16' class:bg-primary={!mainTab} class:bg-transparent={mainTab} use:click={() => { mainTab = false }}>Sources</button>
 </div>
 {#if mainTab}
   <div class='wm-1200 w-full'>
@@ -157,7 +157,7 @@
             {@const isInactive = $status !== 'offline' && extensionManager.isInactive(key)}
             <div class='card m-0 p-15 mb-10 bg-dark-light border position-relative' style='border-color: {stringToHex(extension?.locale || extension?.update)} !important' class:extension-disabled={!settings.extensionsNew[key]?.enabled} class:extension-error={isInactive}>
               {#if isInactive}
-                <button class='btn position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 bg-transparent icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} data-toggle='tooltip' data-placement='right' data-title='Extension failed to validate. Click to retry.' use:click={() => validateExtension(key)}>
+                <button type='button' aria-label='Retry validating {extension?.name || extension?.id}' class='btn position-absolute d-flex align-items-center justify-content-center border-0 p-0 z-10 bg-transparent icon-container' disabled={pendingSource} class:cursor-wait={pendingSource} data-toggle='tooltip' data-placement='right' data-title='Extension failed to validate. Click to retry.' use:click={() => validateExtension(key)}>
                   <div class='d-flex align-items-center justify-content-center error-indicator' style='color: var(--danger-color)'><TriangleAlert size='3.6rem' fill='var(--dark-color-light)'/></div>
                 </button>
               {:else if !isActive}
@@ -178,7 +178,7 @@
                 {#if settings.extensionsNew[key]}
                   <div class='custom-switch ml-auto mt-5'>
                     <input type='checkbox' id={`extension-${key}`} bind:checked={settings.extensionsNew[key].enabled} />
-                    <label for={`extension-${key}`}><br/></label>
+                    <label for={`extension-${key}`}><span class='sr-only'>Enable {extension?.name || extension?.id}</span></label>
                   </div>
                 {/if}
               </div>
@@ -208,7 +208,7 @@
     </div>
   {/if}
   <div class='input-group wm-1200 mb-20'>
-    <input placeholder='https://example.com/index.json, gh:user/repo, or npm:package_name' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
+    <input aria-label='Extension source URL or package' placeholder='https://example.com/index.json, gh:user/repo, or npm:package_name' type='url' class='form-control bg-dark-light mw-full rounded-2 h-43 border text-truncate long-input' disabled={pendingSource} class:cursor-wait={pendingSource} bind:value={sourceUrl} />
     <button class='ml-10 btn btn-primary d-flex align-items-center justify-content-center rounded-2 w-200 h-43 font-scale-16' disabled={pendingSource || !sourceUrl?.length} class:cursor-wait={pendingSource} type='button' use:click={() => addSource()}><SquarePlus class='mr-10' size='1.8rem' /><span>Add Source</span></button>
   </div>
   <div class='wm-1200'>

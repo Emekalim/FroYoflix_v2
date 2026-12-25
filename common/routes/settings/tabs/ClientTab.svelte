@@ -36,7 +36,7 @@
     </div>
   </SettingCard>
   <SettingCard title='DNS Over HTTPS URL' description='What URL to use for querying DNS Over HTTPS.'>
-    <input type='url' class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.doHURL} placeholder={defaults.doHURL} />
+    <input type='url' aria-label='DNS over HTTPS URL' class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.doHURL} placeholder={defaults.doHURL} />
   </SettingCard>
 {/if}
 
@@ -47,12 +47,12 @@
       <button type='button' use:click={() => IPC.emit('dialog')} class='btn btn-primary input-group-append d-flex align-items-center justify-content-center' title='Select a folder to store the torrents'><span>Select Folder</span></button>
     </div>
     {#if !SUPPORTS.isAndroid}
-      <input type='url' class='form-control bg-dark mw-100 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder={defaults.torrentPathNew || '/tmp'} />
+      <input type='url' aria-label='Download location path' class='form-control bg-dark mw-100 text-truncate' readonly bind:value={settings.torrentPathNew} placeholder={defaults.torrentPathNew || '/tmp'} />
     {:else}
-      <input type='text' class='form-control bg-dark mw-100 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder='/tmp' />
+      <input type='text' aria-label='Download location path' class='form-control bg-dark mw-100 text-truncate' bind:value={settings.torrentPathNew} disabled={true} placeholder='/tmp' />
     {/if}
     <div class='input-group-prepend'>
-      <button type='button' use:click={() => { settings.torrentPathNew = defaults.torrentPathNew; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center' title='Reset Location'><Eraser size='1.8rem' /></button>
+      <button type='button' aria-label='Reset download location' use:click={() => { settings.torrentPathNew = defaults.torrentPathNew; if (SUPPORTS.isAndroid) toast.dismiss() }} disabled={!settings.torrentPathNew} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center' title='Reset Location'><Eraser size='1.8rem' aria-hidden='true' /></button>
     </div>
   </div>
 </SettingCard>
@@ -106,7 +106,7 @@
     <label for='torrent-utp'>{settings.torrentUTP ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Disable Auto-Load' description='Disables loading the previously downloaded torrent on startup. Allowing the previous torrent to auto-load can increase your bandwidth usage, its recommended to keep this disabled on Android. All seeding and pre-downloading torrents will be marked as completed.'>
+<SettingCard title='Disable Auto-Load' description="Disables loading the previously downloaded torrent on startup. Allowing the previous torrent to auto-load can increase your bandwidth usage, it's recommended to keep this disabled on Android. All seeding and pre-downloading torrents will be marked as completed.">
   <div class='custom-switch'>
     <input type='checkbox' id='disable-torrent-autoload' bind:checked={settings.disableStartupTorrent} />
     <label for='disable-torrent-autoload'>{settings.disableStartupTorrent ? 'On' : 'Off'}</label>
@@ -118,7 +118,7 @@
         <span class='text-muted font-weight-semi-bold align-self-center'>
           {settings.trackers.length} Tracker{settings.trackers.length === 1 ? '' : 's'}
         </span>
-      <textarea class='form-control w-md-500 w-full bg-dark hm-20' placeholder={defaults.trackers.join('\n') || ''} bind:value={trackers} on:input={(event) => { trackers = event.target.value; updateTrackers(event) }} />
+      <textarea aria-label='Custom trackers list' class='form-control w-md-500 w-full bg-dark hm-20' placeholder={defaults.trackers.join('\n') || ''} bind:value={trackers} on:input={(event) => { trackers = event.target.value; updateTrackers(event) }} />
       <ConfirmButton click={() => { settings.trackers = defaults.trackers; trackers = defaults.trackers.join('\n') || '' }} class='btn btn-secondary d-flex align-items-center justify-content-center mt-10 long-button' confirmText='Confirm Reset' actionClass='d-inline-flex'>
         <span class='text-truncate'>Reset to Defaults</span>
       </ConfirmButton>
