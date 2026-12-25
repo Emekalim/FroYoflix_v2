@@ -173,8 +173,12 @@ export default class TorrentClient extends WebTorrent {
     const createServer = controller => {
       const localOnly = serverMode === 'node' && !SUPPORTS.isAndroid
       this.server = this.createServer(localOnly ? { hostname: 'localhost' } : { controller }, serverMode)
-      if (localOnly) this.server.listen(0, 'localhost')
-      else this.server.listen(0, () => { })
+      if (localOnly) {
+        this.server.listen(0, 'localhost', () => {
+          const address = this.server.address()
+          if (address) this.ipc.send('torrent-stream-port', address.port)
+        })
+      } else this.server.listen(0, () => { })
     }
     if (controller) controller.then(createServer)
     else createServer()
@@ -955,6 +959,7 @@ export default class TorrentClient extends WebTorrent {
     }
     this.tracker?.destroy(() => null)
     this.metadata?.destroy?.()
+    if (this.serverMode === 'node' && !SUPPORTS.isAndroid) this.ipc.send('torrent-stream-port', null)
     this.server?.close?.()
     super.destroy(() => {
       this.ipc?.send('destroyed')

@@ -251,6 +251,11 @@
           description:
             "This torrent's audio codec is not supported, try a different release by disabling Autoplay Torrents in RSS settings.",
         });
+      } else if (![...video.audioTracks].some((track) => track.enabled)) {
+        const preferredTrack = [...video.audioTracks].find(
+          (track) => track.language === $settings.audioLanguage,
+        );
+        if (preferredTrack) selectAudio(preferredTrack.id);
       }
     }
   }
@@ -421,6 +426,14 @@
       return;
     }
     hlsAudioTracks = Array.isArray(hls.audioTracks) ? [...hls.audioTracks] : [];
+    if (!hlsAudioTracks.length) return;
+    if (hlsAudioTrackIndex < 0) {
+      const declaredDefault = hlsAudioTracks.findIndex((track) => track.default);
+      const initialTrack = declaredDefault >= 0
+        ? declaredDefault
+        : hlsAudioTracks.findIndex((track) => (track.lang || track.language) === $settings.audioLanguage);
+      if (initialTrack >= 0 && initialTrack !== hls.audioTrack) hls.audioTrack = initialTrack;
+    }
     hlsAudioTrackIndex =
       typeof hls.audioTrack === "number" ? hls.audioTrack : hlsAudioTrackIndex;
   }

@@ -11,6 +11,10 @@ This document tracks technical hurdles, their root causes, and implemented solut
 
 ## ✅ Resolved Issues
 
+### Fresh builds failed after the Matroska dependencies were removed from npm
+
+**RESOLVED** — Windows CI received `ERR_PNPM_FETCH_404` for `matroska-metadata@1.0.8`. Its pinned `ebml-iterator@1.0.5` dependency was also unavailable. `client/package.json:6` now directs frozen installs to copies of the original sources in `client/vendor/`. The npm and Yarn registry endpoints both returned 404 for the pinned releases.
+
 ### Last Watched Reused the Active Now Playing Toggle
 > **Status**: **RESOLVED**
 > **Resolution**: Split retained `Last Watched` clicks from active `Now Playing` clicks so history state always opens the details modal first.

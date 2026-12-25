@@ -128,7 +128,7 @@ function normalizeCastContentType(url, requestedType = null) {
   return supportedTypes.has(requestedType) ? requestedType : inferredType
 }
 
-function getCastSource(rawUrl, transcoderPort) {
+function getCastSource(rawUrl, transcoderPort, torrentStreamPort) {
   if (rawUrl.startsWith('file://')) {
     return { filePath: decodeURIComponent(rawUrl.slice('file://'.length)) }
   }
@@ -141,7 +141,8 @@ function getCastSource(rawUrl, transcoderPort) {
     const filePath = url.searchParams.get('file')
     if (filePath) return { filePath, transcode: true }
   }
-  if (url.protocol === 'http:' && /^\/webtorrent\/[a-f0-9]{40}\/.+/.test(url.pathname)) {
+  if (url.protocol === 'http:' && url.port === String(torrentStreamPort) &&
+      /^\/webtorrent\/[a-f0-9]{40}\/.+/.test(url.pathname)) {
     url.hostname = 'localhost'
     return { torrentUrl: url.href }
   }
@@ -190,9 +191,10 @@ function isStaleDisconnectError(error) {
 }
 
 export class CastSenderService {
-  constructor(mainWindow, transcoder = null) {
+  constructor(mainWindow, transcoder, getTorrentStreamPort) {
     this.mainWindow = mainWindow
     this.transcoder = transcoder
+    this.getTorrentStreamPort = getTorrentStreamPort
     this.ready = null
     this.bonjour = null
     this.browser = null
@@ -623,7 +625,9 @@ export class CastSenderService {
   }
 
   async prepareMedia(payload, signal) {
-    const source = getCastSource(payload.url, this.transcoder?.port)
+    const torrentStreamPort = this.getTorrentStreamPort()
+    const source = getCastSource(payload.url, this.transcoder.port, torrentStreamPort)
+    if (source.torrentUrl) source.isAvailable = () => this.getTorrentStreamPort() === torrentStreamPort
     const transcode = source.transcode || /\.(mkv|avi|wmv|flv|ts|m2ts)$/i.test(source.filePath || '')
     const hlsDirectory = transcode
       ? await this.transcoder.prepareCastHls(source.filePath, parseAudioTrack(payload.selectedAudioTrack), signal)
@@ -710,6 +714,7 @@ export class CastSenderService {
 
       this.activeMediaLoad?.abort()
       this.activeMediaLoad = load
+      this.pendingMediaLoad = null
       this.updateState({
         bridgeStatus: 'ready',
         castState: 'CONNECTED',

@@ -84,15 +84,18 @@ test('relays only the registered torrent URL and forwards byte ranges', async ()
   upstream.listen(0, host)
   await once(upstream, 'listening')
   try {
+    let available = true
     const torrentUrl = `http://${host}:${upstream.address().port}/selected`
     const { mediaUrl } = await startCastMediaServer({
-      host, receiverAddress: host, media: { torrentUrl }, signal: controller.signal
+      host, receiverAddress: host, media: { torrentUrl, isAvailable: () => available }, signal: controller.signal
     })
     assert.equal((await fetch(new URL('other', mediaUrl))).status, 404)
     const response = await fetch(mediaUrl, { headers: { Range: 'bytes=0-0' } })
     assert.equal(response.status, 206)
     assert.equal(response.headers.get('content-range'), 'bytes 0-0/2')
     assert.equal(await response.text(), 'a')
+    available = false
+    assert.equal((await fetch(mediaUrl)).status, 404)
     assert.deepEqual(requests, [{ url: '/selected', range: 'bytes=0-0' }])
   } finally {
     controller.abort()

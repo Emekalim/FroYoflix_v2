@@ -92,7 +92,7 @@ export async function startCastMediaServer({ host, receiverAddress, media, subti
       filePath = join(media.hlsDirectory, name)
     } else if (name === mediaName) filePath = media?.filePath
 
-    if (!filePath && !torrentUrl) {
+    if ((!filePath && !torrentUrl) || (torrentUrl && media.isAvailable?.() === false)) {
       res.writeHead(404).end()
       return
     }

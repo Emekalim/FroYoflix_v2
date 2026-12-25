@@ -75,6 +75,7 @@ export default class App {
   notifications = {}
   transcoder = new Transcoder()
   castSender = null
+  torrentStreamPort = null
 
   constructor() {
     process.env.FROYO_DEFAULT_TORRENT_PATH = this.defaultTorrentPath
@@ -208,7 +209,11 @@ export default class App {
       this.mainWindow.loadURL(`file://${join(__dirname, '/app.html')}`)
     }
 
-    this.castSender = new CastSenderService(this.mainWindow, this.transcoder)
+    ipcMain.on('torrent-stream-port', (event, port) => {
+      if (event.sender !== this.webtorrentWindow.webContents || event.senderFrame !== event.sender.mainFrame) return
+      this.torrentStreamPort = Number.isInteger(port) && port > 0 && port <= 65535 ? port : null
+    })
+    this.castSender = new CastSenderService(this.mainWindow, this.transcoder, () => this.torrentStreamPort)
     this.castSender.ensureReady().catch((error) => {
       console.error('[Cast] Failed to initialize cast sender bridge:', error)
     })
@@ -501,6 +506,7 @@ export default class App {
   setWebTorrentWindow(crashed = false) {
     if (!crashed || ++this.webTorrentCrashes < 5) {
       if (crashed) {
+        this.torrentStreamPort = null
         const timeout = setTimeout(() => {
           this.timeouts.delete(timeout)
           if (this.webTorrentCrashes < 5) this.webTorrentCrashes = 0
