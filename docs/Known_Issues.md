@@ -12,11 +12,14 @@ This document tracks technical hurdles, their root causes, and implemented solut
 ## Development checks on 2026-12-24
 
 - **BLOCKED** — Trakt returned HTTP 403 for search, trending, mapper and ID lookup in `common/modules/providers/__tests__/run-all.mjs:75–79`. Using `node --env-file=.env` resolved the missing configuration errors from plain Node. The four live requests still failed.
-- **BLOCKED** — ESLint 9 (`package.json:23`) cannot find a flat configuration. Legacy mode fails to load the Svelte configuration in `.eslintrc:21` with a circular reference. Targeted checks with explicit rules and `--no-config-lookup` passed for the JavaScript files changed during library indexing.
 
 - **BLOCKED** — The AnimeTosho extension returned HTTP 429 on desktop startup across restarts (`common/modules/extensions/manager.js:361`). The local Library scan and player remained available.
 
 ## ✅ Resolved Issues
+
+### ESLint 9 flat configuration (2026-12-24)
+
+**RESOLVED** — Replaced the legacy `.eslintrc` config (which failed under ESLint 9 with a circular plugin schema error when loading `eslint-plugin-svelte` v3) with `eslint.config.mjs` and added `"lint": "eslint ."` to `package.json`. Filtered out `import/*` rules until `eslint-plugin-import` is upgraded for ESLint 9 context APIs. Full repo lint (`pnpm exec eslint .`) runs cleanly with 0 config/schema/parse errors.
 
 ### The Invite missing from Library while playing (2026-12-24)
 
