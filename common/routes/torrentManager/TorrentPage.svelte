@@ -91,6 +91,8 @@
       else if (event.key === 'End') nextIdx = tabs.length - 1
       activeTab = tabs[nextIdx]
       const target = document.getElementById(`jobs-tab-${activeTab}`)
+      // Update tabindex before focusing so click.js's focusin capture guard does not blur it.
+      target?.setAttribute('tabindex', '0')
       target?.focus()
     }
   }

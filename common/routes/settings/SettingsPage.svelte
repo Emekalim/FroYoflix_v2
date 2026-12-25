@@ -135,7 +135,7 @@
   <div class='d-flex w-full h-full position-relative settings root flex-md-row flex-column' class:status-transition={statusTransition} class:pt-28px={!SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-lg-28px={SUPPORTS.isAndroid && !$status.match(/offline/i)} class:pt-safe-area={SUPPORTS.isAndroid && !$status.match(/offline/i)}>
     <nav class='d-flex flex-column h-lg-full bg-dark position-absolute position-lg-relative bb-10 w-full w-lg-300 z-10 flex-lg-shrink-0' aria-label='Settings categories'>
       <div class='px-20 py-5 font-size-24 font-weight-semi-bold position-absolute d-none d-lg-block'>Settings</div>
-      <div class='settings-nav mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row flex-nowrap overflow-x-auto overflow-x-lg-visible scrollbar-none justify-content-start justify-content-sm-center justify-content-lg-start align-items-center align-items-lg-start w-full'>
+      <div class='settings-nav mt-lg-20 py-lg-20 py-10 d-flex flex-lg-column flex-row flex-nowrap overflow-x-auto overflow-x-lg-visible scrollbar-none align-items-center align-items-lg-start w-full'>
         {#each Object.values(groups) as group}
           <TabLabel name={group.name} action={group.action} sidebar={group.sidebar} substitute={group.substitute} let:active>
             {@const isActive = ((!$modal || !modal.length) && active) || (group.name === 'Profiles' && modal.focused === modal.PROFILE)}
@@ -248,6 +248,12 @@
   }
   .settings-nav {
     -webkit-overflow-scrolling: touch;
+    justify-content: flex-start;
+  }
+  @media (min-width: 576px) and (max-width: 992px) {
+    .settings-nav {
+      justify-content: safe center;
+    }
   }
   .settings-nav > :global(.tab-label) {
     flex-shrink: 0;
