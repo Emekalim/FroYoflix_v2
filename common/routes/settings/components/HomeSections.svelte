@@ -173,7 +173,7 @@
       </span>
     </div>
     <div class='position-relative flex-shrink-1 w-170 mw-full'>
-      <select class='form-control flex-shrink-1 bg-dark fix-border text-truncate w-full' on:change={(event) => { if (event.target.value !== homeSections[index][0]) homeSections[index] = allowedHomeSections.find(([title]) => title === event.target.value) }} bind:value={homeSections[index][0]}>
+      <select aria-label='Home section {index + 1}' class='form-control flex-shrink-1 bg-dark fix-border text-truncate w-full' on:change={(event) => { if (event.target.value !== homeSections[index][0]) homeSections[index] = allowedHomeSections.find(([title]) => title === event.target.value) }} bind:value={homeSections[index][0]}>
         {#each allowedHomeSections as section}
           {#if !homeSections.some(([title]) => title === section[0]) || homeSections[index][0] === section[0]}
             <option>{section[0]}</option>
@@ -183,7 +183,7 @@
     </div>
     <div class='position-relative flex-shrink-1 w-150 bg-dark mw-full'>
       {(homeSections[index][1]?.includes('N/A') && homeSections[index][1] !== 'N/A') ? (homeSections[index][1] = 'N/A') : ''} <!-- hack because shit be weird sometimes -->
-      <select class='form-control bg-dark fix-border text-truncate' bind:value={homeSections[index][1]} disabled={homeSections[index][1]?.includes('N/A')}>
+      <select aria-label='Sort order for section {index + 1}' class='form-control bg-dark fix-border text-truncate' bind:value={homeSections[index][1]} disabled={homeSections[index][1]?.includes('N/A')}>
         <option value='N/A' selected hidden>N/A</option>
         <option value='TRENDING_DESC'>Trending</option>
         <option value='POPULARITY_DESC'>Popularity</option>
@@ -211,7 +211,7 @@
       <CustomDropdown id={`format-hs-${index}`} options={{ Anime: 'Anime', MOVIE: 'Movies', TV: 'TV Shows' }} bind:value={homeSections[index][2]} disabled={homeSections[index][2]?.includes('N/A')}/>
     </div>
     <div class='input-group-append'>
-      <button type='button' use:click={() => { homeSections.splice(index, 1); homeSections = homeSections }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
+      <button type='button' aria-label='Remove section {homeSections[index][0]}' title='Remove section' use:click={() => { homeSections.splice(index, 1); homeSections = homeSections }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' aria-hidden='true' /></button>
     </div>
   </div>
 {/each}

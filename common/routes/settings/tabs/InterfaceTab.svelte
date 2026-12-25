@@ -19,7 +19,7 @@
 {#if SUPPORTS.discord}
   <h4 class='mb-10 font-weight-bold'>Rich Presence Settings</h4>
   <SettingCard title='Discord Rich Presence' description={'Enables the use of Discord rich presence to display app activity.\nFull enables complete rich presence support showing anime details, limited reduces what is seen not showing the currently played anime and episode, disabled completely disables rich presence.'}>
-    <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.enableRPC}>
+    <select aria-label='Discord Rich Presence' class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.enableRPC}>
       <option value='full' selected>Full</option>
       <option value='limited'>Limited</option>
       <option value='disabled'>Disabled</option>
@@ -29,23 +29,23 @@
 
 <h4 class='mb-10 font-weight-bold'>Interface Settings</h4>
 <SettingCard title='Theme' description='Select how the app looks and feels, including colors, layouts, and other visual styles.'>
-  <select class='form-control bg-dark w-160 mw-full text-truncate' bind:value={settings.presetTheme} on:change={() => setStyle()}>
+  <select aria-label='Theme' class='form-control bg-dark w-160 mw-full text-truncate' bind:value={settings.presetTheme} on:change={() => setStyle()}>
     <option value='default-dark' selected>Default (Dark)</option>
     <option value='default-amoled'>Default (AMOLED)</option>
   </select>
 </SettingCard>
 <SettingCard title='Scale' description='Adjust the size of text, buttons, and other interface elements to match your preference and screen size.'>
   <div class='form-group w-160 flex-shrink-0 my-auto'>
-    <input class='w-full p-2 bg-dark-light' type='range' id='ui-scale' min='0.5' max='2' step='0.05' bind:value={settings.uiScale} on:change={() => setScale()}/>
+    <input class='w-full p-2 bg-dark-light' type='range' id='ui-scale' aria-label='Interface scale' aria-valuetext='{Math.round(settings.uiScale * 100)}%' min='0.5' max='2' step='0.05' bind:value={settings.uiScale} on:change={() => setScale()} />
     <div class='d-flex align-items-center justify-content-center gap-2 position-relative'>
       <strong>{Math.round(settings.uiScale * 100)}%</strong>
-      <button type='button' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-danger btn-square px-5 d-flex align-items-center position-absolute right-0' data-toggle='tooltip' data-placement='left' data-title='Reset To Default Interface Scaling' disabled={settings.uiScale === 1}><RotateCcw size='1.8rem' /></button>
+      <button type='button' aria-label='Reset interface scale' use:click={() => { settings.uiScale = 1; setScale() }} class='btn btn-danger btn-square px-5 d-flex align-items-center position-absolute right-0' data-toggle='tooltip' data-placement='left' data-title='Reset To Default Interface Scaling' disabled={settings.uiScale === 1}><RotateCcw size='1.8rem' aria-hidden='true' /></button>
     </div>
   </div>
 </SettingCard>
 <SettingCard title='CSS Variables' description='Used for custom themes. Can change colors, sizes, spacing and more. Supports only variables.{!SUPPORTS.isAndroid ? ` Best way to discover variables is to use the built-in devtools.` : ``}'>
   <div class='d-flex flex-column'>
-    <textarea class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
+    <textarea aria-label='Custom CSS variables' class='form-control w-md-500 w-full bg-dark' placeholder='--accent-color: #e5204c;' bind:value={$variables} />
     <button type='button' use:click={() => IPC.emit('ui-devtools')} class='btn btn-primary d-none align-items-center justify-content-center mt-10' class:d-flex={!SUPPORTS.isAndroid}><span class='text-truncate'>Open Devtools</span></button>
   </div>
 </SettingCard>
@@ -73,14 +73,14 @@
 {/if}
 {#if !Helper.isAniAuth()}
   <SettingCard title='Preferred Title Language' description='What title language to automatically select when displaying the title of an anime.'>
-    <select class='form-control bg-dark mw-150 w-150' bind:value={settings.titleLang}>
+    <select aria-label='Preferred title language' class='form-control bg-dark mw-150 w-150' bind:value={settings.titleLang}>
       <option value='romaji' selected>Japanese</option>
       <option value='english'>English</option>
     </select>
   </SettingCard>
 {/if}
 <SettingCard title='Card Type' description='What type of cards to display in menus.'>
-  <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.cards}>
+  <select aria-label='Card type' class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.cards}>
     <option value='small' selected>Small</option>
     <option value='full'>Full</option>
   </select>
@@ -106,7 +106,7 @@
   </div>
 </SettingCard>
 <SettingCard title='Adult Content' description={'Adult enables searching for adult (18+) rated anime, typically series with nudity. Hentai enables searching straight up Hentai. This includes adding the Hentai home feed, Hentai genre, and Hentai related tags for search queries.'}>
-  <select class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.adult}>
+  <select aria-label='Adult content filter' class='form-control bg-dark w-100 mw-full text-truncate' bind:value={settings.adult}>
     <option value='none' selected>None</option>
     <option value='adult'>Adult</option>
     <option value='hentai'>Hentai</option>
@@ -123,7 +123,7 @@
 {#if SUPPORTS.angle}
   <h4 class='mb-10 font-weight-bold'>Rendering Settings</h4>
   <SettingCard title='ANGLE Backend' description="What ANGLE backend to use for rendering. DON'T CHANGE WITHOUT REASON! On some Windows machines D3D9 might help with flicker. Changing this setting to something your device doesn't support might prevent FroYo from opening which will require a full reinstall. While Vulkan is an available option it might not be fully supported on Linux.">
-    <select class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.angle} on:change={updateAngle}>
+    <select aria-label='ANGLE rendering backend' class='form-control bg-dark w-300 mw-full text-truncate' bind:value={settings.angle} on:change={updateAngle}>
       <option value='default' selected>Default</option>
       <option value='d3d9'>D3D9</option>
       <option value='d3d11'>D3D11</option>
@@ -145,7 +145,7 @@
 </SettingCard>
 {#if Helper.isAniAuth()}
   <SettingCard title='AniList Notifications' description='Get notifications from your AniList account, showing when episodes have aired and any new anime titles you are following have been added to the database. Limited will only get important notifications like when a new season is announced.'>
-    <select class='form-control bg-dark w-120 mw-120 mw-full text-truncate' bind:value={settings.aniNotify}>
+    <select aria-label='AniList notifications' class='form-control bg-dark w-120 mw-120 mw-full text-truncate' bind:value={settings.aniNotify}>
       <option value='all' selected>All</option>
       <option value='limited'>Limited</option>
       <option value='none'>None</option>
@@ -155,7 +155,7 @@
 {#each ['Sub', 'Dub', 'Hentai'] as type}
   {#if type !== 'Hentai' || settings.adult === 'hentai'}
     <SettingCard title='{type} Announcements' description={`Get ${type} announcement notifications when an airing date is confirmed. Choose to get all announcements, updates on sequels for related anime you're following, or turn off notifications entirely.`}>
-      <select class='form-control bg-dark w-120 mw-120 text-truncate' bind:value={settings[`${type.toLowerCase()}Announce`]}>
+      <select aria-label='{type} announcements' class='form-control bg-dark w-120 mw-120 text-truncate' bind:value={settings[`${type.toLowerCase()}Announce`]}>
         <option value='all' selected>All</option>
         <option value='following' selected>Following</option>
         <option value='none'>None</option>
@@ -209,14 +209,14 @@
     </div>
   </SettingCard>
 {/if}
-<SettingCard title='RSS Feeds' description={`RSS feeds to display on the home screen. This needs to be a CORS enabled URL to a RSS feed which cotains either an "infoHash" or "enclosure" tag. This only shows the releases on the home screen, it doesn't automatically download the content.\n\nSince the feeds only provide the name of the file, FroYo might not always detect the anime correctly! Some presets for popular groups are already provided as an example, custom feeds require the FULL URL. Be aware that adding more than 5 RSS URLs could result in getting rate limited. These will always be resolved and handle notifications so not adding them as a home sections makes no difference.`}>
+<SettingCard title='RSS Feeds' description={`RSS feeds to display on the home screen. This needs to be a CORS enabled URL to a RSS feed which contains either an "infoHash" or "enclosure" tag. This only shows the releases on the home screen, it doesn't automatically download the content.\n\nSince the feeds only provide the name of the file, FroYo might not always detect the anime correctly! Some presets for popular groups are already provided as an example, custom feeds require the FULL URL. Be aware that adding more than 5 RSS URLs could result in getting rate limited. These will always be resolved and handle notifications so not adding them as a home section makes no difference.`}>
   <div>
     {#each settings.rssFeedsNew as _, i}
       <div class='input-group mb-10 w-500 mw-full'>
-        <input type='text' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
-        <input id='rss-feed-{i}' type='text' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'https://feed.example.com/rss2?qx=1&q="[Name] "'} autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
+        <input type='text' aria-label='RSS feed {i + 1} name' class='form-control w-150 mw-full bg-dark text-truncate' placeholder='New Releases' autocomplete='off' bind:value={settings.rssFeedsNew[i][0]} />
+        <input id='rss-feed-{i}' type='text' aria-label='RSS feed {i + 1} URL' list='rss-feed-list-{i}' class='w-400 form-control mw-full bg-dark text-truncate' placeholder={'https://feed.example.com/rss2?qx=1&q="[Name] "'} autocomplete='off' bind:value={settings.rssFeedsNew[i][1]} />
         <div class='input-group-append'>
-          <button type='button' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
+          <button type='button' aria-label='Remove RSS feed {i + 1}' title='Remove feed' use:click={() => { settings.rssFeedsNew.splice(i, 1); settings.rssFeedsNew = settings.rssFeedsNew }} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' aria-hidden='true' /></button>
         </div>
       </div>
     {/each}

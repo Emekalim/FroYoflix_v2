@@ -64,6 +64,7 @@
   })
 </script>
 
+<a href='#main-content' class='skip-link'>Skip to main content</a>
 <MinimizeModal />
 <UpdateModal />
 <div class='page-wrapper with-transitions bg-dark position-relative pl-safe-area' data-sidebar-type='overlayed-all'>

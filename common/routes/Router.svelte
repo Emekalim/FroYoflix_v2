@@ -37,20 +37,22 @@
   </Miniplayer>
 </div>
 
-{#if $page === page.SETTINGS}
-  <SettingsPage bind:statusTransition miniplayerPadding={miniplayerActive ? miniplayerPadding : ''} />
-{:else if $page === page.HOME}
-  <HomePage />
-{:else if $page === page.SEARCH}
-  <SearchPage search={search} key={key}/>
-{:else if $page === page.LIBRARY}
-  <LibraryPage />
-{:else if $page === page.LIBRARY_SEARCH}
-  <LibrarySearch search={librarySearch} key={librarySearchKey} />
-{:else if $page === page.SCHEDULE}
-  <SchedulePage />
-{:else if $page === page.WATCH_TOGETHER}
-  <WatchTogetherPage />
-{:else if $page === page.TORRENT_MANAGER}
-  <TorrentPage class='overflow-y-scroll overflow-x-hidden' miniplayerPadding={miniplayerActive ? miniplayerPadding : ''}/>
-{/if}
+<main id='main-content' tabindex='-1' class='w-full h-full overflow-hidden'>
+  {#if $page === page.SETTINGS}
+    <SettingsPage bind:statusTransition miniplayerPadding={miniplayerActive ? miniplayerPadding : ''} />
+  {:else if $page === page.HOME}
+    <HomePage />
+  {:else if $page === page.SEARCH}
+    <SearchPage search={search} key={key}/>
+  {:else if $page === page.LIBRARY}
+    <LibraryPage />
+  {:else if $page === page.LIBRARY_SEARCH}
+    <LibrarySearch search={librarySearch} key={librarySearchKey} />
+  {:else if $page === page.SCHEDULE}
+    <SchedulePage />
+  {:else if $page === page.WATCH_TOGETHER}
+    <WatchTogetherPage />
+  {:else if $page === page.TORRENT_MANAGER}
+    <TorrentPage class='overflow-y-scroll overflow-x-hidden' miniplayerPadding={miniplayerActive ? miniplayerPadding : ''}/>
+  {/if}
+</main>

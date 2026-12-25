@@ -13,20 +13,33 @@
   export let css = ''
   export let innerCss = ''
   export let text = ''
+  export let ariaLabel = ''
   export let icon = ''
 
   const btnSize = !SUPPORTS.isAndroid ? '3.1rem' : '3.6rem'
   let hovering = false
   let supportsHover = false
   onMount(() => supportsHover = window.matchMedia('(hover: hover) and (pointer: fine)').matches)
+
+  function handleKeyDown(e) {
+    if (e.key === ' ' && !e.repeat) {
+      e.preventDefault()
+      _click(e)
+    }
+  }
+
+  $: isActive = _modal ? _modal === modal.focused : (_page != null && (!$modal || !modal.length) && $page === _page)
 </script>
 
-<div role='button' tabindex='0' class='sidebar-link sidebar-link-with-icon pointer overflow-hidden flex-shrink-0 {css} {SUPPORTS.isAndroid ? `my-auto pl-12` : `my-sm-h-auto pl-14`}' title={text}
+<div role='button' tabindex='0' class='sidebar-link sidebar-link-with-icon pointer overflow-hidden flex-shrink-0 {css} {SUPPORTS.isAndroid ? `my-auto pl-12` : `my-sm-h-auto pl-14`}' title={text || ariaLabel || undefined}
+     aria-label={ariaLabel || text || undefined}
+     aria-current={!_modal && _page != null && isActive ? 'page' : undefined}
      on:mouseenter={() => { if (supportsHover) hovering = true }}
      on:mouseleave={() => { if (supportsHover) hovering = false }}
      on:focus={(e) => { if (e.relatedTarget != null) hovering = true }}
      on:blur={() => { hovering = false }}
      on:pointerdown={() => { if (!supportsHover) hovering = false }}
+     on:keydown={handleKeyDown}
      use:click={_click}
      on:contextmenu|preventDefault={rbClick}>
   <span class='text-nowrap d-flex align-items-center w-full h-full'>
@@ -86,7 +99,8 @@
   }
 
   .sidebar-link:focus-visible {
-    outline: none !important;
+    outline: .2rem solid var(--tertiary-color-light) !important;
+    outline-offset: -.2rem;
     box-shadow: none !important;
   }
 

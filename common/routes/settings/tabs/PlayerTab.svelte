@@ -44,7 +44,7 @@
     <div class='input-group w-400 mw-full'>
       <FontSelect class='form-control bg-dark w-300 mw-full text-truncate' on:change={changeFont} value={settings.font?.name ?? 'Roboto Medium'} />
       <div class='input-group-append'>
-        <button type='button' use:click={() => removeFont()} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' /></button>
+        <button type='button' aria-label='Reset default subtitle font' title='Reset default subtitle font' use:click={() => removeFont()} class='btn btn-danger btn-square input-group-append px-5 d-flex align-items-center'><Trash2 size='1.8rem' aria-hidden='true' /></button>
       </div>
     </div>
   </SettingCard>
@@ -61,8 +61,8 @@
     <label for='player-sub-blur'>{settings.disableSubtitleBlur ? 'On' : 'Off'}</label>
   </div>
 </SettingCard>
-<SettingCard title='Subtitle Render Resolution Limit' description="Max resolution to render subtitles at. If your resolution is higher than this setting the subtitles will be upscaled lineary. This will GREATLY improve rendering speeds for complex typesetting for slower devices. It's best to lower this on mobile devices which often have high pixel density where their effective resolution might be ~1440p while having small screens and slow processors.">
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.subtitleRenderHeight}>
+<SettingCard title='Subtitle Render Resolution Limit' description="Max resolution to render subtitles at. If your resolution is higher than this setting the subtitles will be upscaled linearly. This will GREATLY improve rendering speeds for complex typesetting for slower devices. It's best to lower this on mobile devices which often have high pixel density where their effective resolution might be ~1440p while having small screens and slow processors.">
+  <select aria-label='Subtitle render resolution limit' class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.subtitleRenderHeight}>
     <option value='0' selected>None</option>
     <option value='1440'>1440p</option>
     <option value='1080'>1080p</option>
@@ -73,7 +73,7 @@
 
 <h4 class='mb-10 font-weight-bold'>Language Settings</h4>
 <SettingCard title='Preferred Subtitle Language' description="What subtitle language to automatically select when a video is loaded if it exists. This won't find sources with this language automatically. If not found defaults to English.">
-  <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.subtitleLanguage}>
+  <select aria-label='Preferred subtitle language' class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.subtitleLanguage}>
     <option value=''>None</option>
     <option value='eng' selected>English</option>
     <option value='jpn'>Japanese</option>
@@ -123,8 +123,8 @@
 </SettingCard>
 {#if settings.playerAutocomplete}
   <SettingCard title='Auto-Complete Threshold' description='The percentage of an episode that must be watched before it is automatically marked as complete. A higher value means more of the episode must be watched.'>
-    <div class='input-group w-100 mw-full'>
-      <ClampedNumber bind:bindTo={settings.playerAutocompleteThreshold} min={1} max={100} class='form-control text-right bg-dark'/>
+    <div class='input-group w-100 mw-full' role='group' aria-label='Auto-complete threshold percentage'>
+      <ClampedNumber bind:bindTo={settings.playerAutocompleteThreshold} min={1} max={100} class='form-control text-right bg-dark' />
       <div class='input-group-append'>
         <span class='input-group-text bg-dark'>%</span>
       </div>
@@ -138,23 +138,23 @@
   </div>
 </SettingCard>
 <SettingCard title='Seek Duration' description='Seconds to skip forward or backward when using the seek buttons or keyboard shortcuts. Higher values might negatively impact buffering speeds.'>
-  <div class='input-group w-100 mw-full'>
-    <ClampedNumber bind:bindTo={settings.playerSeek} min={0.2} max={360} step={0.1} class='form-control text-right bg-dark'/>
+  <div class='input-group w-100 mw-full' role='group' aria-label='Seek duration in seconds'>
+    <ClampedNumber bind:bindTo={settings.playerSeek} min={0.2} max={360} step={0.1} class='form-control text-right bg-dark' />
     <div class='input-group-append'>
       <span class='input-group-text bg-dark'>sec</span>
     </div>
   </div>
 </SettingCard>
 <SettingCard title='Startup Buffer Threshold' description='How many seconds should be buffered before the built-in player starts playback. Set to 0 to start as soon as the media is ready.'>
-  <div class='input-group w-100 mw-full'>
-    <ClampedNumber bind:bindTo={settings.playerStartupBufferSeconds} min={0} max={300} step={1} class='form-control text-right bg-dark'/>
+  <div class='input-group w-100 mw-full' role='group' aria-label='Startup buffer threshold in seconds'>
+    <ClampedNumber bind:bindTo={settings.playerStartupBufferSeconds} min={0} max={300} step={1} class='form-control text-right bg-dark' />
     <div class='input-group-append'>
       <span class='input-group-text bg-dark'>sec</span>
     </div>
   </div>
 </SettingCard>
 <SettingCard title='Chapter Source Preference' description='The chapter source to use during video playback. If your preferred source isn’t available, another source will be used automatically.'>
-  <select class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.playerChapterSkip}>
+  <select aria-label='Chapter source preference' class='form-control bg-dark mw-150 w-150 text-truncate' bind:value={settings.playerChapterSkip}>
     <option value='embedded' selected>Embedded</option>
     <option value='aniskip'>Aniskip</option>
   </select>

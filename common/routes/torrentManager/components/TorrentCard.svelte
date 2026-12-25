@@ -55,7 +55,9 @@
   let resolved;
   $: resolvedInfo = data.infoHash;
   $: resolved = getResolvedId(resolvedInfo);
-  window.addEventListener("fileEdit", () => getResolvedId(data.infoHash));
+  function handleFileEdit() {
+    resolved = getResolvedId(data.infoHash);
+  }
   function getResolvedId(infoHash) {
     return getId(infoHash, { client: true }, true);
   }
@@ -111,6 +113,7 @@
   }
 
   let options;
+  let dropdownOpen = false;
   $: torrentState = getTorrentState(data, {
     current: current || state === "current",
     completed,
@@ -118,8 +121,17 @@
   });
   $: statusLabel = getTorrentStateLabel(torrentState);
   function toggleDropdown() {
-    options.classList.toggle("active");
-    options.closest(".dropdown").classList.toggle("show");
+    const dropdown = options?.closest(".dropdown");
+    if (!dropdown) return;
+    dropdownOpen = dropdown.classList.toggle("show");
+    options.classList.toggle("active", dropdownOpen);
+  }
+  function closeDropdown() {
+    const dropdown = options?.closest(".dropdown");
+    if (!dropdown) return;
+    dropdownOpen = false;
+    options.classList.remove("active");
+    dropdown.classList.remove("show");
   }
 
   // Delete permanently removes downloaded data, so it takes a second click.
@@ -143,19 +155,20 @@
     `react-${infoHash}`,
   ]);
   onMount(() => {
+    window.addEventListener("fileEdit", handleFileEdit);
     init(true, true);
     _init(true);
     reactive.subscribe((value) => {
       if (!value && options) {
         const dropdown = options.closest(".dropdown");
-        if (dropdown.classList.contains("show")) {
-          options.classList.toggle("active");
-          dropdown.classList.toggle("show");
+        if (dropdown?.classList.contains("show")) {
+          closeDropdown();
         }
       }
     });
   });
   onDestroy(() => {
+    window.removeEventListener("fileEdit", handleFileEdit);
     clearTimeout(confirmDeleteTimer);
     init(false, true);
     _init(false);
@@ -174,7 +187,7 @@
   class:option={!current}
   class:pointer={!current}
   class:not-allowed={current}
-  aria-label={!current ? "Play Torrent" : "Currently Playing"}
+  aria-label={!current ? `Play ${data.name || 'torrent'}` : `Currently playing ${data.name || 'torrent'}`}
   title={!current ? "Play Torrent" : "Currently Playing"}
   use:click={() => {
     if (!current) playTorrent();
@@ -268,14 +281,20 @@
     </div>
   </div>
   <div
+    role='none'
     class="dropdown react-{infoHash} with-arrow right-0 mr-5 mr-md-20 w-40 h-auto"
-    use:click={toggleDropdown}
+    on:keydown={(e) => { if (e.key === 'Escape' && dropdownOpen) { e.stopPropagation(); closeDropdown(); options?.focus(); } }}
   >
-    <span
+    <button
+      type="button"
       bind:this={options}
-      class="btn btn-square h-full bg-transparent shadow-none border-0 options d-flex align-items-center muted justify-content-center flex-shrink-0 h-full w-40"
-      title="Options"><EllipsisVertical size="2rem" /></span
-    >
+      class="btn btn-square h-full bg-transparent shadow-none border-0 options d-flex align-items-center muted justify-content-center flex-shrink-0 w-40"
+      aria-label="Torrent options"
+      aria-haspopup="menu"
+      aria-expanded={dropdownOpen}
+      title="Options"
+      use:click={toggleDropdown}
+    ><EllipsisVertical size="2rem" aria-hidden="true" /></button>
     <div
       class="dropdown-menu dropdown-menu-right pt-5 pb-5 ml-10 text-capitalize w-auto hm-400 text-nowrap"
     >
