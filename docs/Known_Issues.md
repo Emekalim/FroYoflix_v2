@@ -19,6 +19,10 @@ This document tracks technical hurdles, their root causes, and implemented solut
 
 **RESOLVED** — The Node 22 toolchain could not build `@paymoapp/electron-shutdown-handler` on `windows-latest`, where the runner provided Visual Studio 2026. `.github/workflows/main.yml:19` uses the Windows Server 2022 image, which provides Visual Studio 2022.
 
+### Electron packaging mirror returned 404
+
+**RESOLVED** — The package mirror returned 404 for Electron 39.2.7 artifacts. `electron/package.json:27` keeps the pinned version, and electron-builder downloads its binaries from the official Electron releases.
+
 ### Last Watched Reused the Active Now Playing Toggle
 > **Status**: **RESOLVED**
 > **Resolution**: Split retained `Last Watched` clicks from active `Now Playing` clicks so history state always opens the details modal first.

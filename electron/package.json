@@ -51,10 +51,6 @@
       "buildResources": "buildResources"
     },
     "asarUnpack": "**/*.node",
-    "electronDownload": {
-      "mirror": "https://craftationgaming.com/api/packages/electron/",
-      "customDir": "39.2.7"
-    },
     "protocols": {
       "name": "froyo",
       "schemes": [
