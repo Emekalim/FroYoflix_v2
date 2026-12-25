@@ -88,7 +88,12 @@ export async function startCastMediaServer({ host, receiverAddress, media, subti
     const torrentUrl = name === mediaName ? media?.torrentUrl : null
     let filePath
     if (name === 'subtitles.vtt') filePath = subtitlePath
-    else if (media?.hlsDirectory && (name === mediaName || /^segment_\d+\.ts$/.test(name))) {
+    else if (media?.hlsDirectory && /^segment_\d+\.ts$/.test(name) && media.resolveSegment) {
+      filePath = await media.resolveSegment(name, signal).catch((error) => {
+        console.warn('[Cast] Failed to prepare segment with the selected audio track:', error)
+        return null
+      })
+    } else if (media?.hlsDirectory && (name === mediaName || /^segment_\d+\.ts$/.test(name))) {
       filePath = join(media.hlsDirectory, name)
     } else if (name === mediaName) filePath = media?.filePath
 

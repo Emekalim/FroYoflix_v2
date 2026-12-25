@@ -12,6 +12,7 @@ const { Client, DefaultMediaReceiver } = require('castv2-client')
 const { ipcMain } = electron
 
 const RECEIVER_APP_ID = DefaultMediaReceiver.APP_ID
+const CAST_LOAD_TIMEOUT_MS = 45000
 
 function createDefaultState() {
   return {
@@ -629,10 +630,24 @@ export class CastSenderService {
     const source = getCastSource(payload.url, this.transcoder.port, torrentStreamPort)
     if (source.torrentUrl) source.isAvailable = () => this.getTorrentStreamPort() === torrentStreamPort
     const transcode = source.transcode || /\.(mkv|avi|wmv|flv|ts|m2ts)$/i.test(source.filePath || '')
-    const hlsDirectory = transcode
-      ? await this.transcoder.prepareCastHls(source.filePath, parseAudioTrack(payload.selectedAudioTrack), signal)
+    const hls = transcode
+      ? await this.transcoder.prepareCastHls(source.filePath, parseAudioTrack(payload.selectedAudioTrack), {
+        startTime: payload.startTime,
+        signal
+      })
       : null
-    const media = hlsDirectory ? { hlsDirectory } : source.remoteUrl ? null : source
+    const hlsDirectory = hls?.hlsDirectory || null
+    let media = source.remoteUrl ? null : source
+    if (hlsDirectory) {
+      const { audioRendition } = hls
+      media = {
+        hlsDirectory,
+        // A non-default audio track: serve each video segment remuxed with that track.
+        resolveSegment: audioRendition == null
+          ? null
+          : (name, requestSignal) => this.transcoder.getCastAudioSegment(hlsDirectory, audioRendition, name, requestSignal)
+      }
+    }
     const selectedSubtitle = payload.selectedSubtitle
     const sourcePath = getSubtitleSourcePath(selectedSubtitle)
     let subtitlePath
@@ -702,13 +717,21 @@ export class CastSenderService {
       if (tracks.length) loadOptions.activeTrackIds = [1]
 
       const loadStatus = await new Promise((resolve, reject) => {
-        const onAbort = () => reject(signal.reason)
-        signal.addEventListener('abort', onAbort, { once: true })
-        player.load(media, loadOptions, (error, status) => {
+        // castv2-client waits for the receiver's reply with no timeout of its own.
+        // If the device cannot fetch or play the stream, fail instead of hanging.
+        const timeout = setTimeout(() => {
+          finish(new Error('The Cast device did not start playing the video. It may not be able to reach this computer or play this file.'))
+        }, CAST_LOAD_TIMEOUT_MS)
+        timeout.unref?.()
+        const onAbort = () => finish(signal.reason)
+        function finish (error, status) {
+          clearTimeout(timeout)
           signal.removeEventListener('abort', onAbort)
           if (error) reject(error)
           else resolve(status)
-        })
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        player.load(media, loadOptions, finish)
       })
       signal.throwIfAborted()
 

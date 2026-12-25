@@ -74,6 +74,33 @@ test('serves the selected HLS variant and its segments to the connected receiver
   }
 })
 
+test('serves segments remuxed with the selected audio track when a resolver is set', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'froyo-cast-audio-test-'))
+  const controller = new AbortController()
+  try {
+    await writeFile(join(directory, 'playlist.m3u8'), '#EXTM3U\nsegment_000.ts\nsegment_001.ts\n')
+    await writeFile(join(directory, 'segment_000.ts'), 'default audio')
+    await writeFile(join(directory, 'remuxed_000.ts'), 'selected audio')
+    const requested = []
+    const media = {
+      hlsDirectory: directory,
+      resolveSegment: async (name) => {
+        requested.push(name)
+        return name === 'segment_000.ts' ? join(directory, 'remuxed_000.ts') : null
+      }
+    }
+    const { mediaUrl } = await startCastMediaServer({ host, receiverAddress: host, media, signal: controller.signal })
+    assert.equal(await (await fetch(mediaUrl)).text(), '#EXTM3U\nsegment_000.ts\nsegment_001.ts\n')
+    assert.equal(await (await fetch(new URL('segment_000.ts', mediaUrl))).text(), 'selected audio')
+    assert.equal((await fetch(new URL('segment_001.ts', mediaUrl))).status, 404)
+    assert.equal((await fetch(new URL('remuxed_000.ts', mediaUrl))).status, 404)
+    assert.deepEqual(requested, ['segment_000.ts', 'segment_001.ts'])
+  } finally {
+    controller.abort()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('relays only the registered torrent URL and forwards byte ranges', async () => {
   const controller = new AbortController()
   const requests = []
