@@ -3,6 +3,29 @@
 All notable changes to FroYo are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) -->
 
+## [1.2.0] - 2026-12-24
+
+### Added
+
+- Incremental library indexing with a keyed in-memory catalog (`LibraryIndex`) and atomic transactional cache writes so unchanged files skip hashing and metadata resolution.
+- **Streaming while downloading** badge and search filter in the library and torrent manager, protecting active torrents from automatic imports, moves, untracking, and deletion until playback stops.
+- Automatic empty-folder pruning after imports, a **Clean Dump** action for moving extras-only folders to Trash, and safe orphan verification for complete incoming torrent folders no longer tracked by the client.
+- Active downloads whose names uniquely match a catalog title now appear under **Movies** or **Shows** while keeping their files protected.
+
+### Improved
+
+- Better Dump sorting across movie years, TV seasons/episodes, episode ranges, and release-grouped subtitle tracks, with automatic retry when the resolver updates.
+- Two-click confirmation before deleting a torrent and its downloaded files, plus complete cleanup of managed incoming folders.
+- Faster, more resilient metadata resolution with single-pass scoring and retryable provider-outage handling.
+
+### Fixed
+
+- Fixed movie details panels (such as *Kotonoha no Niwa*) hanging or staying blank when external episode metadata requests fail or stall.
+- Fixed active or matching movies (such as *The Invite*) missing from Movies or being cached as unmatched after temporary TMDB request failures.
+- Fixed missing library posters and shared-cache ID collisions on offline restarts by reading normalized library snapshots directly.
+- Fixed `MovieParser` stripping audio channel counts (e.g. `AAC5.1`) without corrupting sequel numbers, and fixed `_froyoPath` bencode decoding in torrent cache entries.
+- Fixed recommendation updates clearing the currently selected movie in the Details modal.
+
 ## [1.1.0] - 2026-06-09
 
 ### Improved
