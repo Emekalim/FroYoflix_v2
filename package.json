@@ -6,6 +6,9 @@
   "description": "Manage your personal media library, organize your collection, and stream your content in real time, no waiting required!",
   "main": "build/main.js",
   "homepage": "https://github.com/Emekalim/FroYoflix_v2#readme",
+  "scripts": {
+    "lint": "eslint ."
+  },
   "standard": {
     "ignore": [
       "bundle.js",
