@@ -1327,8 +1327,10 @@
       return;
     }
     castBusy = true;
+    let sessionRequested = false;
     try {
       await requestCastSession(receiverId);
+      sessionRequested = true;
       const title = media?.title || media?.parseObject?.anime_title || media?.media?.title?.romaji || current?.name || null;
       const thumbnail = media?.thumbnail || media?.media?.coverImage?.extraLarge || null;
       const contentType = getCastContentType(url, current?.name);
@@ -1345,6 +1347,13 @@
       requestVideoPause();
       toast.success("Casting", { description: `Streaming to ${$castState.session?.deviceName || "Cast device"}` });
     } catch (e) {
+      if (sessionRequested) {
+        hadActiveCastSession = false;
+        lastCastHandoffSnapshot = null;
+        await endCastSession().catch(() => {});
+        hadActiveCastSession = false;
+        lastCastHandoffSnapshot = null;
+      }
       toast.error("Cast", { description: e?.message || "Failed to cast" });
     } finally {
       castBusy = false;
