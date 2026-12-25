@@ -201,7 +201,7 @@ export class W2GClient extends EventEmitter {
         break
       }
       case EventTypes.MessageEvent: {
-        this.messages.update(messages => [...messages, ({ message: data.payload, user: this.peers.value[peer.id].user, type: 'incoming', date: new Date() })])
+        this.messages.update(messages => [...messages, ({ message: data.payload, user: this.peers.value[peer.id]?.user || { id: peer.id }, type: 'incoming', date: new Date() })])
         break
       }
       default:
