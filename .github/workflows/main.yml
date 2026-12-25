@@ -15,7 +15,8 @@ env:
 
 jobs:
   release-windows:
-    runs-on: windows-latest
+    # The native shutdown handler's node-gyp requires Visual Studio 2022.
+    runs-on: windows-2022
 
     steps:
       - name: Check out Git repository
@@ -74,13 +75,44 @@ jobs:
           cd electron
           pnpm install --frozen-lockfile
 
-      - name: Build and Publish
+      - name: Build Windows packages
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        working-directory: electron
+        shell: bash
+        run: |
+          pnpm run web:build
+          pnpm exec electron-builder --win --x64 --publish never
+          version="$(node -p "require('./package.json').version")"
+          for file in "win-FroYo-v${version}-installer.exe" "win-FroYo-v${version}-installer.exe.blockmap" "win-FroYo-v${version}-portable.exe" latest.yml; do
+            if [[ ! -s "dist/$file" ]]; then
+              echo "Missing Windows release artifact: $file" >&2
+              exit 1
+            fi
+          done
+          test -s dist/win-unpacked/resources/bin/ffmpeg.exe
+          test -s dist/win-unpacked/resources/bin/ffprobe.exe
+
+      - name: Publish Windows packages
+        if: github.ref_type == 'tag'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        working-directory: electron
+        shell: bash
         run: |
-          cd electron
-          pnpm run publish
+          version="$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match the app version v$version" >&2
+            exit 1
+          fi
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "" || \
+            gh release view "$GITHUB_REF_NAME" >/dev/null
+          gh release upload "$GITHUB_REF_NAME" \
+            "dist/win-FroYo-v${version}-installer.exe" \
+            "dist/win-FroYo-v${version}-installer.exe.blockmap" \
+            "dist/win-FroYo-v${version}-portable.exe" \
+            dist/latest.yml --clobber
 #
 #  release-linux:
 #    runs-on: ubuntu-latest
@@ -112,7 +144,58 @@ jobs:
 #          cd electron
 #          pnpm run publish
 
-  release-macos:
+  build-macos-x64:
+    if: github.ref_type == 'tag'
+    runs-on: macos-15-intel
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v3
+
+      - name: Setup PNPM
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+
+      - name: Install Setuptools for Python (macOS only)
+        run: pip3 install setuptools --break-system-packages
+
+      - name: Download macOS media binaries
+        run: ./scripts/download-macos-media-binaries.sh
+
+      - name: Install dependencies
+        run: |
+          cd electron
+          pnpm install --frozen-lockfile
+
+      - name: Build x64 app bundle
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          cd electron
+          pnpm run web:build
+          pnpm exec electron-builder --mac dir --x64 --publish never
+
+      - name: Archive x64 app bundle
+        run: |
+          mkdir -p artifacts
+          tar -C electron/dist/mac -czf artifacts/froyo-mac-x64-app.tar.gz FroYo.app
+
+      - name: Upload x64 app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: froyo-mac-x64-app
+          path: artifacts/froyo-mac-x64-app.tar.gz
+          if-no-files-found: error
+
+  build-macos-arm64:
+    if: github.ref_type == 'tag'
     runs-on: macos-latest
 
     steps:
@@ -133,14 +216,128 @@ jobs:
       - name: Install Setuptools for Python (macOS only)
         run: pip3 install setuptools --break-system-packages
 
+      - name: Download macOS media binaries
+        run: ./scripts/download-macos-media-binaries.sh
+
       - name: Install dependencies
         run: |
           cd electron
           pnpm install --frozen-lockfile
 
-      - name: Build and Publish
+      - name: Build arm64 app bundle
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        run: |
+          cd electron
+          pnpm run web:build
+          pnpm exec electron-builder --mac dir --arm64 --publish never
+
+      - name: Archive arm64 app bundle
+        run: |
+          mkdir -p artifacts
+          tar -C electron/dist/mac-arm64 -czf artifacts/froyo-mac-arm64-app.tar.gz FroYo.app
+
+      - name: Upload arm64 app bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: froyo-mac-arm64-app
+          path: artifacts/froyo-mac-arm64-app.tar.gz
+          if-no-files-found: error
+
+  release-macos:
+    runs-on: macos-latest
+    needs:
+      - build-macos-x64
+      - build-macos-arm64
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v3
+
+      - name: Setup PNPM
+        uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'pnpm'
+
+      - name: Download macOS media binaries
+        run: ./scripts/download-macos-media-binaries.sh
+
+      - name: Install dependencies
+        run: |
+          cd electron
+          pnpm install --frozen-lockfile
+
+      - name: Download x64 app bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: froyo-mac-x64-app
+          path: artifacts
+
+      - name: Download arm64 app bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: froyo-mac-arm64-app
+          path: artifacts
+
+      - name: Extract app bundles
+        run: |
+          mkdir -p merge/x64 merge/arm64
+          tar -C merge/x64 -xzf artifacts/froyo-mac-x64-app.tar.gz
+          tar -C merge/arm64 -xzf artifacts/froyo-mac-arm64-app.tar.gz
+
+      - name: Merge universal app
+        run: node scripts/merge-macos-universal.mjs merge/x64/FroYo.app merge/arm64/FroYo.app electron/dist/mac-universal/FroYo.app
+
+      - name: Ensure GitHub release exists
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
+            gh release create "${GITHUB_REF_NAME}" \
+              --verify-tag \
+              --title "${GITHUB_REF_NAME}" \
+              --notes "" || \
+            gh release view "${GITHUB_REF_NAME}" >/dev/null
+
+      - name: Package and publish universal zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cd electron
-          pnpm run publish
+          pnpm exec electron-builder --mac zip --universal --prepackaged dist/mac-universal/FroYo.app -p never
+          gh release upload "${GITHUB_REF_NAME}" \
+            "dist/mac-FroYo-v${GITHUB_REF_NAME#v}.zip" \
+            "dist/mac-FroYo-v${GITHUB_REF_NAME#v}.zip.blockmap" \
+            "dist/latest-mac.yml" \
+            --clobber
+
+  publish-release-notes:
+    runs-on: ubuntu-latest
+    needs:
+      - release-windows
+      - release-macos
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+
+    steps:
+      - name: Check out Git repository
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Extract release notes from changelog
+        run: node scripts/extract-release-notes.mjs "${RELEASE_TAG#v}" > release-notes.md
+
+      - name: Update GitHub release notes
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$RELEASE_TAG" --notes-file release-notes.md

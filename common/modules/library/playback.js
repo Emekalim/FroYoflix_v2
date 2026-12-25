@@ -1,5 +1,6 @@
 import libraryRepository from '@/modules/library/LibraryRepository.js'
 import { modal } from '@/modules/navigation.js'
+import { createLibraryPlaybackSource } from '@/modules/playback/source.js'
 
 function getEpisodeNumbers(item) {
   const first = Number(item?.episodeRange?.first || 0)
@@ -68,6 +69,30 @@ function hydrateLibraryItem(item) {
   }
 }
 
+function createUnmatchedMedia(item, file) {
+  const title = item?.canonicalTitle || file?.absolutePath?.split(/[\\/]/).pop() || file?.name || 'Local File'
+  return {
+    id: item?.itemId || file?.fileId || file?.absolutePath || title,
+    title: {
+      userPreferred: title,
+      romaji: title,
+      english: title,
+      native: title
+    },
+    format: 'MOVIE',
+    type: 'MOVIE',
+    source: 'Local',
+    mediaType: 'unknown',
+    genres: [],
+    tags: [],
+    relations: { edges: [] },
+    recommendations: { edges: [] },
+    stats: { scoreDistribution: [] },
+    airingSchedule: { nodes: [] },
+    nextAiringEpisode: null
+  }
+}
+
 function normalizeIdentityText(value) {
   return String(value || '').trim().toLowerCase()
 }
@@ -86,6 +111,7 @@ function buildAnimeLibraryShow(item) {
   const selectedItem = hydrateLibraryItem(item)
   const episodes = libraryRepository
     .listItems({ mediaType: 'anime' })
+    .flatMap(candidate => candidate?.libraryShow?.episodes || [candidate])
     .filter(candidate => !candidate?.libraryShow && sameLibrarySeries(candidate, selectedItem))
     .map(hydrateLibraryItem)
     .filter(candidate => getEpisodeNumbers(candidate).length > 0)
@@ -114,8 +140,8 @@ function buildAnimeLibraryShow(item) {
 }
 
 export function playLibraryItem(item) {
-  const media = item?.media || item?.mediaSnapshot
   const file = item?.preferredFile
+  const media = item?.media || item?.mediaSnapshot || (item?.statusSummary === 'unmatched' ? createUnmatchedMedia(item, file) : null)
   if ((!file?.absolutePath && !item?.infoHash) || item?.statusSummary === 'missing') return
 
   if (!file?.absolutePath || !media) {
@@ -160,16 +186,23 @@ export function playLibraryItem(item) {
     }
   }
 
-  window.dispatchEvent(
-    new CustomEvent('play-library-file', {
-      detail: {
-        fileObject,
-        nowPlaying: {
-          media,
-          episode: item.episode,
-          season: item.season,
-          parseObject: fileObject.media.parseObject
+  const source = createLibraryPlaybackSource(fileObject, {
+    media,
+    episode: item.episode,
+    season: item.season,
+    parseObject: fileObject.media.parseObject,
+    resume: item?.watch?.positionSec
+      ? {
+          currentTime: item.watch.positionSec,
+          duration: item.watch.durationSec || 0
         }
+      : null
+  })
+
+  window.dispatchEvent(
+    new CustomEvent('playback-source', {
+      detail: {
+        source
       }
     })
   )

@@ -28,6 +28,19 @@ function ensureArray(value) {
   return Array.isArray(value) ? value : value ? [value] : []
 }
 
+function libraryRecentTime(item) {
+  return Number(
+    item?.preferredFile?.lastSeenAt ||
+    item?.lastSeenAt ||
+    item?.preferredFile?.importedAt ||
+    item?.importedAt ||
+    item?.preferredFile?.mtime ||
+    item?.mtime ||
+    item?.updatedAt ||
+    0
+  )
+}
+
 const LIBRARY_VERSION_DEBOUNCE_MS = 200
 let libraryVersionBumpTimer = null
 function bumpLibraryVersionSoon() {
@@ -215,6 +228,22 @@ function isPlayableEpisodeItem(item) {
   return !!item?.preferredFile?.absolutePath && item?.statusSummary !== 'missing'
 }
 
+const EPISODIC_MEDIA_TYPES = ['tv', 'anime']
+
+function isEpisodicMediaType(mediaType) {
+  return EPISODIC_MEDIA_TYPES.includes(mediaType)
+}
+
+function isAnimeMovieItem(item) {
+  if (item?.mediaType !== 'anime') return false
+  const format = item?.media?.format || item?.mediaSnapshot?.format
+  return format === 'MOVIE'
+}
+
+function isEpisodicItem(item) {
+  return isEpisodicMediaType(item?.mediaType) && !isAnimeMovieItem(item)
+}
+
 function buildShowGroupKey(item) {
   if (item?.provider && item?.mediaId) return `${item.provider}:${item.mediaId}`
   return `title:${String(item?.canonicalTitle || item?.preferredFile?.absolutePath || item?.itemId || '').toLowerCase()}`
@@ -308,11 +337,13 @@ function toShowItem(repository, items) {
     entry.missingEpisodes = unique(entry.missingEpisodes).sort((a, b) => a - b)
   }
 
+  const mediaType = isEpisodicMediaType(leadItem.mediaType) ? leadItem.mediaType : 'tv'
+
   return {
     itemId: `show:${buildShowGroupKey(leadItem)}`,
     provider: leadItem.provider,
     mediaId: leadItem.mediaId,
-    mediaType: 'tv',
+    mediaType,
     canonicalTitle: leadItem.canonicalTitle,
     statusSummary: hasAvailableEpisodes ? 'imported' : 'missing',
     preferredFile: playableItem?.preferredFile || null,
@@ -327,7 +358,7 @@ function toShowItem(repository, items) {
       canonicalTitle: leadItem.canonicalTitle,
       provider: leadItem.provider,
       mediaId: leadItem.mediaId,
-      mediaType: 'tv',
+      mediaType,
       seasons,
       episodes,
       preferredEpisodeItemId: playableItem?.itemId || null,
@@ -808,7 +839,7 @@ class LibraryRepository {
       if (!key.startsWith(TYPE_PREFIX.item)) continue
       const item = toLibraryItem(this, record)
       if (!item.preferredFile && (item.statusSummary !== 'missing' || !this.index.files.has(item.itemId))) continue
-      if (item.mediaType !== 'tv') {
+      if (!isEpisodicItem(item)) {
         rows.push(item)
         continue
       }
@@ -880,6 +911,23 @@ class LibraryRepository {
       if (file) return { item, file, subtitles: this.getSubtitlesForItem(item.itemId), watch: this.getWatch(item.itemId) }
     }
     return null
+  }
+
+  findByTorrentInfoHash(infoHash) {
+    if (!infoHash) return null
+    const files = this.listPrefix(TYPE_PREFIX.file)
+      .filter(file => file.torrentInfoHash === infoHash && file.absolutePath && !['missing', 'duplicate'].includes(file.status))
+      .sort((a, b) => libraryRecentTime(b) - libraryRecentTime(a))
+    const file = files[0]
+    if (!file?.itemId) return null
+    const item = this.getItem(file.itemId)
+    if (!item) return null
+    return {
+      item,
+      file,
+      subtitles: this.getSubtitlesForItem(item.itemId),
+      watch: this.getWatch(item.itemId)
+    }
   }
 
   async updateWatch({ itemId, positionSec, durationSec, completed = false }) {

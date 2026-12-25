@@ -8,6 +8,17 @@ function truthy(value) {
   return value === true || value === 1 || value === '1' || value === 'true' || value === 'yes'
 }
 
+export function parseAudioTrack(value) {
+  if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
+  return Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+export function getDefaultAudioTrack(streams, selectedTrack) {
+  selectedTrack = parseAudioTrack(selectedTrack)
+  if (selectedTrack != null && selectedTrack < streams.length) return selectedTrack
+  return streams.findIndex(stream => truthy(stream.disposition?.default))
+}
+
 /**
  * Build an HLS master playlist that supports alternate audio renditions.
  *
@@ -21,15 +32,12 @@ export function buildHlsMasterPlaylist({ videoUri, audioRenditions = [] }) {
 
   const audios = (audioRenditions || []).filter((a) => a?.uri)
   if (!audios.length) {
-    lines.push('#EXT-X-STREAM-INF:BANDWIDTH=8000000')
+    lines.push('#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS="avc1.640028,mp4a.40.2"')
     lines.push(String(videoUri))
     return lines.join('\n') + '\n'
   }
 
-  const defaultIndex = (() => {
-    const explicit = audios.findIndex((a) => truthy(a.isDefault))
-    return explicit >= 0 ? explicit : 0
-  })()
+  const defaultIndex = audios.findIndex((a) => truthy(a.isDefault))
 
   for (let index = 0; index < audios.length; index += 1) {
     const audio = audios[index]
@@ -46,7 +54,7 @@ export function buildHlsMasterPlaylist({ videoUri, audioRenditions = [] }) {
     lines.push(`#EXT-X-MEDIA:${attrs.join(',')}`)
   }
 
-  lines.push('#EXT-X-STREAM-INF:BANDWIDTH=8000000,AUDIO="audio"')
+  lines.push('#EXT-X-STREAM-INF:BANDWIDTH=8000000,CODECS="avc1.640028,mp4a.40.2",AUDIO="audio"')
   lines.push(String(videoUri))
   return lines.join('\n') + '\n'
 }

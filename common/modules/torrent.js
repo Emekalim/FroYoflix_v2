@@ -5,6 +5,7 @@ import { settings } from '@/modules/settings.js'
 import { cache, caches } from '@/modules/cache.js'
 import { SUPPORTS } from '@/modules/support.js'
 import { status } from '@/modules/networking.js'
+import { resetPlaybackSession } from '@/modules/playback/session.js'
 import { writable } from 'simple-store-svelte'
 import { toast } from 'svelte-sonner'
 import clipboard from '@/modules/clipboard.js'
@@ -45,7 +46,7 @@ class TorrentWorker extends EventTarget {
         this.port.onmessage(this.handleMessage.bind(this))
         resolve()
       })
-      _settings = { userID: cache.cacheID, dht: !settings.value.torrentDHT, torrentUTP: !settings.value.torrentUTP, torrentPeX: !settings.value.torrentPeX, maxConns: settings.value.maxConns, downloadLimit: (settings.value.torrentSpeed * 1048576) || 0, uploadLimit: (settings.value.torrentSpeed * 1048576) || 0, torrentPort: settings.value.torrentPort || 0, dhtPort: settings.value.dhtPort || 0, torrentPersist: settings.value.torrentPersist, torrentStreamedDownload: settings.value.torrentStreamedDownload, torrentPathNew: settings.value.torrentPathNew, playerPath: settings.value.playerPath, seedingLimit: settings.value.seedingLimit, trackers: settings.value.trackers }
+      _settings = { userID: cache.cacheID, dht: !settings.value.torrentDHT, torrentUTP: !settings.value.torrentUTP, torrentPeX: !settings.value.torrentPeX, maxConns: settings.value.maxConns, downloadLimit: (settings.value.torrentSpeed * 1048576) || 0, uploadLimit: (settings.value.torrentSpeed * 1048576) || 0, torrentPort: settings.value.torrentPort || 0, dhtPort: settings.value.dhtPort || 0, torrentPersist: settings.value.torrentPersist, torrentStreamedDownload: settings.value.torrentStreamedDownload, torrentPathNew: settings.value.torrentPathNew, seedingLimit: settings.value.seedingLimit, trackers: settings.value.trackers }
       IPC.emit('portRequest', _settings)
     })
   }
@@ -70,7 +71,7 @@ setupTorrentClient()
 
 status.subscribe(value => client.send('networking', value))
 settings.subscribe(value => {
-  let settingsVal = { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: (value.torrentSpeed * 1048576) || 0, uploadLimit: (value.torrentSpeed * 1048576) || 0, torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, playerPath: value.playerPath, seedingLimit: value.seedingLimit, trackers: value.trackers }
+  let settingsVal = { userID: cache.cacheID, dht: !value.torrentDHT, torrentUTP: !value.torrentUTP, torrentPeX: !value.torrentPeX, maxConns: value.maxConns, downloadLimit: (value.torrentSpeed * 1048576) || 0, uploadLimit: (value.torrentSpeed * 1048576) || 0, torrentPort: value.torrentPort || 0, dhtPort: value.dhtPort || 0, torrentPersist: value.torrentPersist, torrentStreamedDownload: value.torrentStreamedDownload, torrentPathNew: value.torrentPathNew, seedingLimit: value.seedingLimit, trackers: value.trackers }
   if (JSON.stringify(_settings) !== JSON.stringify(settingsVal)) {
     _settings = settingsVal
     client.send('settings', _settings)
@@ -90,7 +91,14 @@ IPC.on('webtorrent-crashed', () => {
 window.addEventListener('torrent-unload', () => {
   files.value = []
   media.value = { ...media.value, display: true } // set display to true to allow the 'Last Watched' button to remain on the SideBar.
+  resetPlaybackSession()
   client.send('unload', null) // this will not override the cached loadedTorrent, we rely on users to enable disableStartupTorrent if they don't want to load the previous torrent when the app starts.
+})
+window.addEventListener('torrent-stop-playback', () => {
+  files.value = []
+  media.value = { ...media.value, display: true }
+  resetPlaybackSession()
+  client.send('detach', null)
 })
 window.addEventListener('add', (event) => add(event.detail.resolvedHash, event.detail.search, event.detail.resolvedHash))
 window.addEventListener('rescan', () => client.send('rescan'))
@@ -127,7 +135,7 @@ export async function add(torrentID, search, hash, magnet, base64 = false) {
     page.navigateTo(page.PLAYER)
     media.value = search ? { media: (search.media || media.value?.media), episode: (search.episode || media.value?.episode), ...(media.value?.torrent ? { torrent: true } : { feed: true }) } : { torrent: true }
     if (hash && search) setHash(hash, { mediaId: search.media?.id, episode: search.episode, client: true })
-    if (SUPPORTS.isAndroid && !settings.value.enableExternal) document.querySelector('.content-wrapper').requestFullscreen() // this WILL not work with auto-select torrents due to permissions check.
+    if (SUPPORTS.isAndroid) document.querySelector('.content-wrapper').requestFullscreen() // this WILL not work with auto-select torrents due to permissions check.
     client.send('torrent', { id: torrentID, hash: (hash === torrentID && torrentID) || false, magnet, base64 })
   }
 }
@@ -158,6 +166,13 @@ export async function unload(torrent, hash) {
     debug('Unloading torrent', JSON.stringify({ torrent, hash }))
     client.send('unload', { torrent, hash })
   }
+}
+export async function stopPlayback() {
+  debug('Stopping playback and retaining torrent state')
+  files.value = []
+  media.value = { ...media.value, display: true }
+  resetPlaybackSession()
+  client.send('detach', null)
 }
 export async function untrack(hash, deleteData = false) {
   if (hash) {
@@ -190,27 +205,28 @@ function deduplicateTorrents(hash, ..._caches) {
   }
 }
 
+function pushErrorNotification(title, message, key = message) {
+  window.dispatchEvent(new CustomEvent('notification-app', {
+    detail: {
+      key: `torrent-error-${key}`,
+      title,
+      message,
+      timestamp: Date.now() / 1000,
+      severity: 'error',
+      source: 'torrent',
+      read: false
+    }
+  }))
+}
+
 function setupTorrentClient() {
   loadedTorrent.value = {}
   stagingTorrents.value = []
   seedingTorrents.value = []
   completedTorrents.value = []
-  if (!settings.value.disableStartupTorrent) {
-    client.send('load', cache.getEntry(caches.GENERAL, 'loadedTorrent'))
-    client.send('stage_all', cache.getEntry(caches.GENERAL, 'stagingTorrents').filter(Boolean))
-    client.send('seed_all', cache.getEntry(caches.GENERAL, 'seedingTorrents').filter(Boolean))
-  } else {
-    debug(`Unloading torrent(s) from previous session`)
-    client.send('unload', cache.getEntry(caches.GENERAL, 'loadedTorrent'))
-    cache.setEntry(caches.GENERAL, 'loadedTorrent', {})
-    cache.setEntry(caches.GENERAL, 'completedTorrents', Array.from(new Set([...(cache.getEntry(caches.GENERAL, 'completedTorrents') || []), ...(cache.getEntry(caches.GENERAL, 'seedingTorrents') || []), ...(cache.getEntry(caches.GENERAL, 'stagingTorrents') || [])])))
-    cache.setEntry(caches.GENERAL, 'stagingTorrents', [])
-    cache.setEntry(caches.GENERAL, 'seedingTorrents', [])
-  }
-  client.send('complete_all', cache.getEntry(caches.GENERAL, 'completedTorrents').filter(Boolean))
 
-  for (const event of ['magnet', 'stats', 'chapters', 'progress', 'externalReady', 'externalWatched', 'androidExternal', 'scrape_done', 'rescan_done']) client.on(event, ({ detail }) => WPC.send(event, detail))
-  for (const event of ['current', 'scrape', 'externalPlay', 'debug']) WPC.listen(event, (detail) => client.send(event, detail))
+  for (const event of ['magnet', 'stats', 'chapters', 'progress', 'scrape_done', 'rescan_done']) client.on(event, ({ detail }) => WPC.send(event, detail))
+  for (const event of ['current', 'scrape', 'debug']) WPC.listen(event, (detail) => client.send(event, detail))
 
   // external player for android
   client.on('open', ({ detail }) => {
@@ -232,6 +248,7 @@ function setupTorrentClient() {
 
   client.on('loaded', ({ detail }) => {
     cache.setEntry(caches.GENERAL, 'loadedTorrent', detail)
+    loadedTorrent.update(() => detail || {})
     deduplicateTorrents(detail?.infoHash, 'stagingTorrents', 'seedingTorrents', 'completedTorrents')
     client.emit('untrack', detail?.infoHash)
   })
@@ -252,17 +269,46 @@ function setupTorrentClient() {
       cache.setEntry(caches.GENERAL, 'stagingTorrents', Array.from(new Set([...torrents, detail])))
     }
     deduplicateTorrents(detail, 'seedingTorrents', 'completedTorrents')
-    const found = structuredClone(loadedTorrent.value?.infoHash === detail || seedingTorrents.value.find(torrent => torrent.infoHash === detail) || completedTorrents.value.find(torrent => torrent.infoHash === detail))
+    const found = loadedTorrent.value?.infoHash === detail
+      ? structuredClone(loadedTorrent.value)
+      : structuredClone(
+          stagingTorrents.value.find(torrent => torrent.infoHash === detail) ||
+          seedingTorrents.value.find(torrent => torrent.infoHash === detail) ||
+          completedTorrents.value.find(torrent => torrent.infoHash === detail)
+        )
     if (loadedTorrent.value?.infoHash === detail) loadedTorrent.update(() => ({}))
+    stagingTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== detail))
     seedingTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== detail))
     completedTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== detail))
-    if (found) (found.incomplete ? stagingTorrents : seedingTorrents).update(prev => [found, ...prev.filter(torrent => torrent.infoHash !== detail)])
+    if (found) stagingTorrents.update(prev => [{
+      ...found,
+      current: false,
+      staging: true,
+      seeding: false,
+      incomplete: found.incomplete ?? ((found.progress || 0) < 1)
+    }, ...prev.filter(torrent => torrent.infoHash !== detail)])
   })
   client.on('seeding', ({ detail }) => {
     debug(`Seeding torrent:`, JSON.stringify(detail))
     const torrents = cache.getEntry(caches.GENERAL, 'seedingTorrents') || []
     if (!torrents.includes(detail)) cache.setEntry(caches.GENERAL, 'seedingTorrents', Array.from(new Set([...torrents, detail])))
     deduplicateTorrents(detail, 'stagingTorrents', 'completedTorrents')
+    const found = loadedTorrent.value?.infoHash === detail
+      ? structuredClone(loadedTorrent.value)
+      : structuredClone(
+          stagingTorrents.value.find(torrent => torrent.infoHash === detail) ||
+          completedTorrents.value.find(torrent => torrent.infoHash === detail)
+        )
+    if (loadedTorrent.value?.infoHash === detail) loadedTorrent.update(() => ({}))
+    stagingTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== detail))
+    completedTorrents.update(torrents => torrents.filter(torrent => torrent.infoHash !== detail))
+    if (found) seedingTorrents.update(prev => [{
+      ...found,
+      current: false,
+      staging: false,
+      seeding: true,
+      incomplete: false
+    }, ...prev.filter(torrent => torrent.infoHash !== detail)])
   })
   client.on('completed', ({ detail }) => {
     debug(`Completed torrent:`, JSON.stringify(detail))
@@ -285,16 +331,25 @@ function setupTorrentClient() {
   })
   client.on('completedStats', ({ detail }) => {
     WPC.send('rescan_done')
-    completedTorrents.update(torrents => [...Array.from(new Map(detail.map(torrent => [torrent.infoHash, torrent])).values()), ...torrents])
+    const stats = Array.from(new Map((detail || []).filter(Boolean).map(torrent => [torrent.infoHash, torrent])).values())
+    const completedHashes = stats.map(torrent => torrent.infoHash).filter(Boolean)
+    for (const hash of completedHashes) {
+      deduplicateTorrents(hash, 'stagingTorrents', 'seedingTorrents')
+    }
+    stagingTorrents.update(torrents => torrents.filter(torrent => !completedHashes.includes(torrent.infoHash)))
+    seedingTorrents.update(torrents => torrents.filter(torrent => !completedHashes.includes(torrent.infoHash)))
+    completedTorrents.update(torrents => [...stats, ...torrents.filter(torrent => !completedHashes.includes(torrent.infoHash))])
   })
 
   client.on('error', ({ detail }) => {
+    const description = '' + (detail.message || detail)
     debug(`Error:`, detail.message || JSON.stringify(detail))
+    pushErrorNotification('Torrent Error', description)
     if (settings.value.toasts.includes('All') || settings.value.toasts.includes('Errors')) {
       for (const exclude of excludedToastMessages) {
         if ((detail.message || detail)?.toLowerCase()?.includes(exclude)) return
       }
-      toast.error('Torrent Error', { description: '' + (detail.message || detail) })
+      toast.error('Torrent Error', { description })
     }
   })
   client.on('warn', ({ detail }) => {
@@ -313,4 +368,20 @@ function setupTorrentClient() {
     }
     toast('Torrent Info', { description: '' + (detail.message || detail) })
   })
+
+  if (!settings.value.disableStartupTorrent) {
+    client.send('complete_all', (cache.getEntry(caches.GENERAL, 'completedTorrents') || []).filter(Boolean))
+    client.send('load', cache.getEntry(caches.GENERAL, 'loadedTorrent'))
+    client.send('stage_all', (cache.getEntry(caches.GENERAL, 'stagingTorrents') || []).filter(Boolean))
+    client.send('seed_all', (cache.getEntry(caches.GENERAL, 'seedingTorrents') || []).filter(Boolean))
+  } else {
+    debug(`Unloading torrent(s) from previous session`)
+    client.send('unload', cache.getEntry(caches.GENERAL, 'loadedTorrent'))
+    cache.setEntry(caches.GENERAL, 'loadedTorrent', {})
+    cache.setEntry(caches.GENERAL, 'completedTorrents', Array.from(new Set([...(cache.getEntry(caches.GENERAL, 'completedTorrents') || []), ...(cache.getEntry(caches.GENERAL, 'seedingTorrents') || []), ...(cache.getEntry(caches.GENERAL, 'stagingTorrents') || [])])))
+    cache.setEntry(caches.GENERAL, 'stagingTorrents', [])
+    cache.setEntry(caches.GENERAL, 'seedingTorrents', [])
+    client.send('complete_all', (cache.getEntry(caches.GENERAL, 'completedTorrents') || []).filter(Boolean))
+  }
+  client.send('sync_activity')
 }

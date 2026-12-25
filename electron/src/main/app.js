@@ -13,17 +13,19 @@ import electronShutdownHandler from '@paymoapp/electron-shutdown-handler'
 import { development, getWindowState, saveWindowState, getDefaultBounds } from './util.js'
 import Discord from './discord.js'
 import Protocol from './protocol.js'
-import Updater from './updater.js'
+import Updater from './updater/index.js'
 import Dialog from './dialog.js'
 import Debug from './debugger.js'
 import { Transcoder } from './transcoder.js'
 import { cleanDump, scanLibraryFiles, missingLibraryFiles, moveLibraryFile, verifyOrphanDownload } from './libraryFiles.js'
 import { registerSearchEngineHandlers } from './search-engine/index.js'
+import { CastSenderService } from './cast/service.js'
 
 export default class App {
   icon = nativeImage.createFromPath(join(__dirname, process.platform === 'win32' ? '/icon_filled.ico' : '/icon_filled.png'))
   trayIcon = process.platform === 'darwin' ? nativeImage.createFromPath(join(__dirname, '/trayMacOSTemplate.png')) : this.icon
   trayNotifyIcon = nativeImage.createFromPath(join(__dirname, process.platform === 'darwin' ? '/trayNotifyMacOSTemplate.png' : process.platform === 'win32' ? '/icon_filled_notify.ico' : '/icon_filled_notify.png'))
+  defaultTorrentPath = join(app.getPath('downloads'), 'Froyo Library')
 
   timeouts = new Set()
   stateTimeout = null
@@ -62,7 +64,9 @@ export default class App {
 
   discord = new Discord(this.mainWindow)
   protocol = new Protocol(this.mainWindow)
-  updater = new Updater(this.mainWindow, () => this.webtorrentWindow)
+  updater = new Updater(this.mainWindow, {
+    onInstallRequested: () => this.destroy(true)
+  })
   dialog = new Dialog()
   tray = new Tray(this.trayIcon)
   imageDir = join(app.getPath('userData'), 'Cache', 'Image_Data')
@@ -71,8 +75,11 @@ export default class App {
   ready = false
   notifications = {}
   transcoder = new Transcoder()
+  castSender = null
+  torrentStreamPort = null
 
   constructor() {
+    process.env.FROYO_DEFAULT_TORRENT_PATH = this.defaultTorrentPath
     this.mainWindow.setMenuBarVisibility(false)
     this.mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     if (development) this.mainWindow.once('ready-to-show', () => this.showAndFocus(true))
@@ -203,6 +210,17 @@ export default class App {
       this.mainWindow.loadURL(`file://${join(__dirname, '/app.html')}`)
     }
 
+    ipcMain.on('torrent-stream-port', (event, port) => {
+      if (event.sender !== this.webtorrentWindow.webContents || event.senderFrame !== event.sender.mainFrame) return
+      this.torrentStreamPort = Number.isInteger(port) && port > 0 && port <= 65535 ? port : null
+    })
+    this.castSender = new CastSenderService(this.mainWindow, this.transcoder, () => this.torrentStreamPort)
+    this.castSender.ensureReady().catch((error) => {
+      console.error('[Cast] Failed to initialize cast sender bridge:', error)
+    })
+
+    this.updater.start()
+
     let crashcount = 0
     this.mainWindow.webContents.on('render-process-gone', async (e, { reason }) => {
       if (reason === 'crashed') {
@@ -218,6 +236,11 @@ export default class App {
 
     ipcMain.on('portRequest', async (event, settings) => {
       const { port1, port2 } = new MessageChannelMain()
+      if (settings?.torrentPathNew === this.defaultTorrentPath) {
+        await fs.promises.mkdir(this.defaultTorrentPath, { recursive: true }).catch(error => {
+          console.error('[Main] Failed to ensure default torrent directory:', error)
+        })
+      }
       await this.torrentLoad
       ipcMain.once('webtorrent-heartbeat', () => {
         this.webtorrentWindow.webContents.postMessage('main-heartbeat', settings)
@@ -228,7 +251,11 @@ export default class App {
       })
     })
 
-    ipcMain.on('webtorrent-reload', () => { if (!this.mainWindow?.isDestroyed() && !this.webtorrentWindow?.isDestroyed()) this.webtorrentWindow.webContents.postMessage('webtorrent-reload', null) })
+    ipcMain.on('webtorrent-reload', () => {
+      if (this.mainWindow?.isDestroyed() || this.webtorrentWindow?.isDestroyed()) return
+      this.torrentStreamPort = null
+      this.webtorrentWindow.webContents.postMessage('webtorrent-reload', null)
+    })
 
     let authWindow
     ipcMain.on('open-auth', (event, url) => {
@@ -283,10 +310,6 @@ export default class App {
 
         authWindow.loadURL(url)
       }
-    })
-
-    ipcMain.on('quit-and-install', () => {
-      if (this.updater.hasUpdate) this.destroy(true)
     })
 
     // Folder scanner for local media search (recursive)
@@ -459,7 +482,10 @@ export default class App {
       if (development) this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' })
       if (crashed) this.mainWindow.webContents.send('webtorrent-crashed')
       this.webtorrentWindow.on('closed', () => this.destroy())
-      this.webtorrentWindow.webContents.on('render-process-gone', async (e, { reason }) => {
+      const torrentWindow = this.webtorrentWindow
+      torrentWindow.webContents.on('render-process-gone', (e, { reason }) => {
+        if (torrentWindow !== this.webtorrentWindow) return
+        this.torrentStreamPort = null
         if (reason === 'crashed') this.setWebTorrentWindow(true)
       })
     }
@@ -469,13 +495,14 @@ export default class App {
   async destroy(forceRunAfter = false) {
     if (this.destroyed) return
     this.destroyed = true
-    this.updater.destroyed = true
+    this.updater.destroy()
     this.close = true
     this.mainWindow.hide()
     this.mainWindow.webContents?.closeDevTools?.()
     this.tray?.destroy()
     for (const timeout of this.timeouts) clearTimeout(timeout)
     this.transcoder.stop()
+    await this.castSender?.destroy?.()
     this.timeouts.clear()
     clearTimeout(this.stateTimeout)
     saveWindowState(this.mainWindow)
@@ -493,7 +520,7 @@ export default class App {
         clearTimeout(resolveTimeout)
       }
     } catch { } // WebTorrent crashed... prevents hanging infinitely.
-    if (!this.updater.install(forceRunAfter)) app.quit()
+    if (!this.updater.finalizeInstall(forceRunAfter)) app.quit()
   }
 
   imageCache = new Map()

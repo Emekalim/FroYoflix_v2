@@ -83,7 +83,7 @@
     <option value='best' selected>Best</option>
   </select>
 </SettingCard>
-<SettingCard title='Preferred Audio' description='Prioritizes results matching the preferred language, otherwise will default to Japanese. This language will be loaded automatically when the video is loaded.'>
+<SettingCard title='Preferred Audio' description='Prioritizes torrents matching your preferred language. Playback uses the media’s declared default track when available.'>
   <select class='form-control bg-dark mw-220 w-220 text-truncate' bind:value={settings.audioLanguage}>
     <option value='eng'>English</option>
     <option value='jpn' selected>Japanese</option>

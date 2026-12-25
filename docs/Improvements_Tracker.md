@@ -20,6 +20,7 @@ This document tracks major feature implementations, architectural improvements, 
 -   **Plan:** Smart Fallback Implementation Plan
 -   **Status:** **Fully Implemented**.
 -   **Deviations:** Added active `stderr` monitoring in `transcoder.js` to detect "Error submitting packet to decoder" hangs and force-kill (`SIGKILL`) the process, triggering the `HandBrakeCLI` repair pipeline.
+-   **Follow-up Hardening (2026-06-09):** Repair gating now survives intentional stop handoffs until the termination handlers consume them, and non-decoder/non-corruption exits no longer trigger HandBrake on healthy files.
 
 ### 3. HLS Caching Architecture
 **Goal:** Enable seeking, persistence, and efficient streaming.
@@ -36,6 +37,7 @@ This document tracks major feature implementations, architectural improvements, 
 -   **Features:**
     -   **TMDB Genre Caching:** `sections.js` caches genre lists per session, reducing API calls by ~99%.
     -   **Format Dropdown:** Refactored search routing to support single or multi-format queries efficiently.
+    -   **(2026-06-09)** Torrent manager empty-state polish: `common/routes/torrentManager/TorrentPage.svelte` now shows `No downloads.` when no torrents exist instead of rendering a fake placeholder row with `0 B`, `0.0%`, and empty status values.
 
 ### 5. Rebranding to FroYo
 **Goal:** Transition from "Shiru" to "FroYo" for consistent branding.
@@ -46,6 +48,45 @@ This document tracks major feature implementations, architectural improvements, 
     -   **Refactored Deep Links:** Converted all `shiru://` protocol handlers and links to `froyo://`.
     -   **UI Polish:** Updated all visible text, links, and the Update Modal to reflect the new brand.
     -   **Windows Icons:** Rebuilt the packaged app, window, and tray icons from the macOS app artwork in `electron/buildResources/icon.icns`. The unread tray icon uses the existing red badge. The crash dialog now uses the same icon as the main window.
+    -   **Windows Releases:** Restored installer, portable, and updater asset publishing on version tags. Branch dispatches validate Windows packaging without publishing a release.
+
+### 6. Electron Updater Refactor
+**Goal:** Make desktop updates a first-class subsystem with a stable main-process service, preload API, and renderer state model.
+-   **Status:** **Implemented**.
+-   **Key Implementations:**
+    -   Moved Electron update orchestration into `electron/src/main/updater/`, with policy, state transitions, and install handoff owned by the main process.
+    -   Replaced renderer polling and ad hoc update events with a single updater state snapshot plus `updater:state-changed`.
+    -   Added a dedicated `window.updater` preload API and a shared renderer updater store for `UpdateModal`, Settings, and sidebar badges.
+     -   Added dev-only updater test support through `electron/dev-app-update.yml` plus `FROYO_FORCE_DEV_UPDATES` / `FROYO_SIMULATE_DEV_UPDATE` overrides and the `electron/package.json` `start:update-test` script.
+     -   Switched macOS release packaging to a universal updater ZIP to avoid architecture-specific checksum mismatches during desktop updates.
+     -   Added release-note publishing automation so the `CHANGELOG.md` entry for each tag becomes the GitHub Release body consumed by FroYo's update dialog.
+     -   Moved macOS `ffmpeg` and `ffprobe` packaging off host-specific `node_modules` binaries and into a CI download + `lipo` assembly step so release builds bundle deterministic universal binaries.
+     -   Split macOS CI into an Intel x64 build job and an Apple Silicon arm64 build job, then merged those app bundles into the published universal release artifact.
+
+### 7. Playback Navigation State Cleanup
+**Goal:** Make the shared Now Playing / Last Watched nav entry follow the correct player-vs-details behavior for both active playback and retained history state.
+-   **Status:** **Implemented**.
+-   **Key Implementations:**
+    -   `common/modules/nowPlayingNavigation.js` now routes retained `display` playback state through the details modal instead of reusing the active Now Playing maximize/toggle flow.
+    -   `common/components/navigation/Sidebar.svelte` and `common/components/navigation/Navbar.svelte` now treat `Last Watched` as a details-modal shortcut, while active playback still uses the full-player/miniplayer toggle logic and icon states.
+    -   `common/modals/details/DetailsModal.svelte` now ignores retained `Last Watched` state when checking for current playback, so replaying the same media re-enters the normal play flow and restores active Now Playing behavior.
+
+---
+
+### 8. PlayerPage Logic-Module Refactor (Phase 1)
+**Goal:** Reduce the size and coupling of `common/routes/player/PlayerPage.svelte` (the repo's highest-churn file) by extracting pure logic into testable modules, without behavior changes or UI markup extraction.
+-   **Status:** **Implemented** (2026-06-09).
+-   **Key Implementations:**
+    -   Deleted dead code: commented Presentation API/P2P cast blocks, the `menubarOffset` no-op, and the always-falsy `getBurnIn(noSubs)` parameter.
+    -   `common/modules/playback/chapters.js` — chapter skip detection, normalisation, and seekbar mapping (unit tested in `playbackChapters.test.mjs`). The `chapters` write-back stays in the component: the normalise pass returns a new array, so the JSON-compare guard is live behavior, not dead code.
+    -   `common/modules/playback/discordActivity.js` — pure Discord RPC activity builders (`discordActivity.test.mjs`); the component keeps the IPC emit and hidden/empty-media guards.
+    -   `common/modules/playback/progress.js` — deduplicated episode-identity query (was 3×) and media cache key (was 6×), plus clamp and autocomplete predicates (`playbackProgress.test.mjs`).
+    -   `common/modules/playback/audioGain.js` — store-backed Web Audio boost manager with injected cache deps (`audioGain.test.mjs`); component consumes `$gain`/`$volume`/`$volumeBoosted`.
+    -   `common/routes/player/components/thumbnails.js` — seekbar thumbnail generation factory, callback-bridged (`getBuffer`), markup handlers unchanged via thin wrappers.
+    -   `common/routes/player/components/keybinds.js` — default keybind table + icon imports; component passes action callbacks and `isViewAnime` as a getter so reactive mutations stay component-side.
+    -   `common/routes/player/components/immerse.js` — UI auto-hide state machine with preserved debounce timings (1.5s playing / 5s paused) and token cancellation.
+-   **Result:** PlayerPage.svelte 4,361 → 3,645 lines (~16%); 4 new unit-test suites. Deeper reduction requires touching the hard-coupled zones (`setCurrent`/HLS lifecycle, cast reactive derivations, pagePause machine) or a UI subcomponent pass — both deliberately out of scope for this phase.
+-   **Deviation from plan:** the chapters phase kept the `chapters = normalised` write-back (plan assumed the guard was dead; it is not, because `normaliseChapters` returns a new array after its internal `.map()`). The stretch phase (startup buffer waiters) was not attempted per plan guidance.
 
 ---
 
@@ -90,6 +131,13 @@ This document tracks major feature implementations, architectural improvements, 
     -   ✅ **(2026-04-10)** Fixed the details-modal local play contract for library-backed TMDB movies — local-first playback lookup now uses the same normalized provider/media identity as library ingest (`tmdbId` for TMDB items) instead of relying on the display media object's transient `id`, which prevents first-click fallthrough into the torrent modal while metadata is still hydrating.
     -   ✅ **(2026-04-10)** Unified details-modal play routing so secondary `play-media` actions no longer bypass local availability — buttons that previously forced the torrent modal now flow through the same local-first `play(...)` decision path as `Watch Now`, keeping library-backed playback behavior consistent across controls.
     -   ✅ **(2026-04-10)** Updated the Windows GitHub release workflow to stage `ffprobe.exe` from the same FFmpeg archive as `ffmpeg.exe`, so packaged Windows builds have the explicit probe binary needed by subtitle extraction.
+    -   ✅ **(2026-06-09)** Fixed a player buffering-overlay regression for direct MP4 playback in `common/routes/player/PlayerPage.svelte` — the spinner now clears as soon as the media clock is advancing with playable data instead of waiting only for the initial `loadeddata` / `canplay` / `playing` events, which could leave the overlay stuck until the next seek.
+    -   ✅ **(2026-06-09)** Changed the default managed download root to `Downloads/Froyo Library` on Electron and enabled `torrentPersist` by default, with startup directory creation in `electron/src/main/app.js` plus renderer-side fallback/reset handling in `common/modules/settings.js`, `common/modules/util.js`, and `common/routes/settings/tabs/ClientTab.svelte`.
+	    -   ✅ **(2026-06-09)** Cleaned up torrent manager download-state UX in `common/routes/torrentManager/TorrentPage.svelte` and `common/routes/torrentManager/components/TorrentCard.svelte` so active playback reads `Playing`, staged background torrents read `Queued`, persisted partials read `Paused`, and the menu actions now say `Pause Download` / `Resume Download`.
+	    -   ✅ **(2026-06-09)** Unified torrent playback and queue transitions across `client/core/webtorrent.js`, `common/modules/torrent.js`, and the torrent UI components so `Stop Playing` and miniplayer close now stop playback without removing incomplete torrents from active downloads, lone queued torrents auto-start when playback is idle, and the torrent modal/button labels now use the same `Playing` / `Downloading` / `Queued` / `Seeding` / `Completed` / `Paused` vocabulary as the manager.
+	    -   ✅ **(2026-06-17)** Hardened torrent startup and hard-refresh restore across `client/core/webtorrent.js` and `common/modules/torrent.js` by registering renderer listeners before replaying cached torrent state, restoring cached torrents sequentially instead of fire-and-forget, forcing an immediate post-restore activity sync, and clearing stale staged/seeding cache entries when startup completion scans prove a torrent is already downloaded.
+	    -   ✅ **(2026-06-17)** Routed torrent error events into `common/modals/NotificationsModal.svelte` as persisted generic app notifications, and extended the Notifications tab to render non-media entries cleanly so renderer-side torrent failures are visible after the toast disappears.
+	    -   ✅ **(2026-06-09)** Completed the follow-up UIX cleanup: unmatched library files now sort by latest scan/import time, completed torrents prefer local library playback, no-device Cast shows an explicit empty receiver state, inactive Schedule/Watch Together nav icons are hidden, support links point to Buy Me a Coffee, Now Playing navigation is shared across desktop/mobile, missing local episodes can prompt into torrent search while online, and the torrent manager empty state is centered and authoritative.
     -   ✅ **(2026-03-21)** Fixed season detection in `LibraryIngest.js` — added regex fallback (`SxxExx`) when the resolver doesn't return an explicit season number, preventing all TV episodes defaulting to season 1.
     -   ✅ **(2026-03-21)** Enhanced `LibrarySearch.svelte` with live poster hydration — unmatched/placeholder items auto-query the provider API (AniList or TMDB) using filename/folder heuristics so search results show real artwork instead of blank cards.
     -   ✅ **(2026-03-21)** Added `computeAllSections(limit)` to `LibraryRepository` — replaces 6 separate `listItems()` calls (6 × O(n) scans) with a single shared scan + version-keyed result cache (O(1) on re-navigation). Cache is invalidated atomically on every `setRaw` write.
@@ -123,6 +171,23 @@ This document tracks major feature implementations, architectural improvements, 
     -   **Implementation:**
         -   Update `tmdb-api.js` to return formatted `Media` objects.
         -   Update `DetailsModal.svelte` to use `SmallCard` for TMDB items.
+
+### 5. Chromecast Playback Foundation
+**Goal:** Prepare the playback stack for a standalone Chromecast sender implementation without inheriting the deprecated external-player flow.
+-   **Status:** **In Progress**.
+-   **Current State:**
+    -   ✅ **(2026-06-08)** Added canonical playback-domain modules in `common/modules/playback/source.js` and `common/modules/playback/session.js` so torrent and library playback now share a normalized `PlaybackSource` plus target-aware `PlaybackSessionState`.
+    -   ✅ **(2026-06-08)** Refactored `common/components/MediaHandler.svelte` and `common/modules/library/playback.js` so library and torrent entrypoints begin builtin playback through the same source/session path and keep `nowPlaying` as a compatibility snapshot derived from the active source.
+    -   ✅ **(2026-06-08)** Removed external-player settings, UI branches, and worker plumbing from `common/routes/player/PlayerPage.svelte`, `common/routes/settings/tabs/PlayerTab.svelte`, `common/modules/torrent.js`, and `client/core/webtorrent.js`.
+    -   ✅ **(2026-06-08)** Added unit coverage for playback source/session normalization plus successful Electron `pnpm web:build` validation after the refactor.
+    -   ✅ **(2026-06-08)** Replaced the abandoned in-renderer Cast SDK experiment with an Electron main-process sender bridge using native receiver discovery plus Cast V2 control in `electron/src/main/cast/service.js`.
+    -   ✅ **(2026-06-08)** Added Cast-safe HLS routing for unsupported local files, including fallback from FroYo's multi-audio master playlist to the receiver-compatible embedded-audio playlist for Chromecast sessions.
+    -   ✅ **(2026-06-08)** Preserved the currently selected local audio track at cast start by threading the chosen track index through the Cast load payload and transcoder cache/init flow.
+    -   ✅ **(2026-06-08)** Added v1 Cast text-subtitle carryover for local sidecar/extracted subtitles: the selected text subtitle is converted to WebVTT on demand and attached as an active Cast text track at load time.
+    -   ✅ **(2026-06-08)** Added Cast session remote controls in `electron/src/main/cast/service.js` and `common/routes/player/PlayerPage.svelte` so play/pause, seek, mute, and volume changes are routed to the active Cast receiver while the local player pauses and the UI reflects remote playback state.
+    -   ✅ **(2026-06-09)** Fixed two Cast handoff regressions in `common/routes/player/PlayerPage.svelte` — seekbar clicks/drags now compute the Cast target time before any async pause request so Cast seeking no longer races against pointer release, and ending a Cast session now restores local playback from a renderer-side snapshot that preserves the remote paused/playing state, resume time, and last known duration until local metadata is available again.
+    -   ✅ **(2026-12-24)** Bound the desktop transcoder and WebTorrent HTTP server to localhost. Cast uses a receiver-specific URL for the current media and subtitles, and revokes access on disconnect. HLS uses the stream's declared default audio track when no override is requested.
+    -   ⚠️ Active subtitle switching during an existing Cast session, full alternate-audio switching on the receiver, torrent-embedded subtitle carryover, and image-subtitle support (PGS/VobSub) remain future phases.
 
 ---
 
