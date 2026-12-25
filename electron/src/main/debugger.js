@@ -7,6 +7,9 @@ import { autoUpdater } from 'electron-updater'
 log.initialize({ spyRendererConsole: true })
 log.transports.file.level = 'debug'
 log.transports.file.maxSize = 10_000_000 // 10MB
+// Also write main-process console output (Cast, Transcoder) to main.log,
+// which otherwise only receives renderer logs.
+Object.assign(console, log.functions)
 autoUpdater.logger = log
 
 export default class Debug {

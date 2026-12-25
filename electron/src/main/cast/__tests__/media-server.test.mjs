@@ -101,6 +101,39 @@ test('serves segments remuxed with the selected audio track when a resolver is s
   }
 })
 
+test('reports each request, including why a request was rejected', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'froyo-cast-log-test-'))
+  const served = new AbortController()
+  const wrongReceiver = new AbortController()
+  try {
+    const filePath = join(directory, 'video.mp4')
+    await writeFile(filePath, 'video fixture')
+    const requests = []
+    const onRequest = (request) => requests.push(request)
+    const { mediaUrl } = await startCastMediaServer({
+      host, receiverAddress: host, media: { filePath }, signal: served.signal, onRequest
+    })
+    await (await fetch(mediaUrl, { headers: { Range: 'bytes=0-4' } })).text()
+    await (await fetch(new URL('/elsewhere', mediaUrl))).text()
+    const other = await startCastMediaServer({
+      host, receiverAddress: '127.0.0.2', media: { filePath }, signal: wrongReceiver.signal, onRequest
+    })
+    await (await fetch(other.mediaUrl)).text()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    assert.deepEqual(requests.map(({ path, status, range, reason }) => ({ path, status, range, reason })), [
+      { path: 'media.mp4', status: 206, range: 'bytes=0-4', reason: null },
+      { path: '(outside this load)', status: 404, range: null, reason: 'rejected: unknown path or method' },
+      { path: 'media.mp4', status: 404, range: null, reason: 'rejected: expected requests from 127.0.0.2' }
+    ])
+    assert.ok(requests.every((request) => request.from === host))
+  } finally {
+    served.abort()
+    wrongReceiver.abort()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('relays only the registered torrent URL and forwards byte ranges', async () => {
   const controller = new AbortController()
   const requests = []
