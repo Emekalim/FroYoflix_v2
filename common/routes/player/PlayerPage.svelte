@@ -568,6 +568,21 @@
 
             // Error handling
             hls.on(Hls.Events.ERROR, (event, data) => {
+              const isRepairing =
+                data.type === Hls.ErrorTypes.NETWORK_ERROR &&
+                (data.response?.code === 409 ||
+                  data.networkDetails?.getResponseHeader?.("X-FroYo-Repairing") === "1");
+              if (isRepairing) {
+                console.warn("[HLS] Video is repairing. Suppressing retries.");
+                hls.stopLoad();
+                hls.destroy();
+                hls = null;
+                toast.info("Video is currently being repaired", {
+                  description: "Check the Jobs dashboard for progress",
+                });
+                return;
+              }
+
               console.error(
                 `[HLS] Error: ${data.formatted || data.type}`,
                 data,

@@ -74,7 +74,13 @@ export default class App {
   close = false
   ready = false
   notifications = {}
-  transcoder = new Transcoder()
+  transcoder = new Transcoder({
+    onRepairProgress: (repairs) => {
+      if (!this.destroyed && this.mainWindow && !this.mainWindow.isDestroyed()) {
+        this.mainWindow.webContents.send('repair-progress', repairs)
+      }
+    }
+  })
   castSender = null
   torrentStreamPort = null
 
@@ -107,6 +113,25 @@ export default class App {
       console.log('[Main] Transcoder started on port:', port)
     })
     ipcMain.handle('get-transcoder-port', () => this.transcoder.port)
+    ipcMain.handle('get-active-repairs', () => this.transcoder.getActiveRepairs())
+    ipcMain.handle('get-repair-cache-size', () => this.transcoder.getRepairCacheSize())
+    ipcMain.handle('clear-repair-cache', async () => {
+      try {
+        return await this.transcoder.clearRepairCache()
+      } catch (error) {
+        console.error('[RepairManager] Error clearing repair cache:', error)
+        return { success: false, error: error.message }
+      }
+    })
+    ipcMain.handle('cancel-repair', async (_event, hash) => {
+      try {
+        await this.transcoder.cancelRepair(hash)
+        return { success: true }
+      } catch (error) {
+        console.error('[RepairManager] Error cancelling repair:', error)
+        return { success: false, error: error.message }
+      }
+    })
     this.mainWindow.on('hide', () => minimize(true))
     this.mainWindow.on('restore', () => minimize(false))
     this.mainWindow.on('show', () => minimize(false))

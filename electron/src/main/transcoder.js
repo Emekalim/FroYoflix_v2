@@ -1,7 +1,7 @@
 import http from 'http'
 import { createHash } from 'crypto'
 import { statSync, existsSync, createReadStream, writeFileSync, copyFileSync } from 'fs'
-import { mkdir, rm, stat } from 'fs/promises'
+import { readdir, mkdir, rm, stat } from 'fs/promises'
 import { join, basename, dirname, extname } from 'path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app } from 'electron'
@@ -17,6 +17,11 @@ import {
     noteForcedCorruptionKill,
     shouldAttemptRepair
 } from './transcode-repair-policy.js'
+import {
+    parseHandBrakeProgress,
+    serializeRepairState,
+    shouldPreserveRepairDir
+} from './repair-helpers.js'
 import {
     buildSubtitleExtractionPlan
 } from './subtitle-extraction.js'
@@ -44,13 +49,23 @@ ffmpeg.setFfprobePath(ffprobeBinaryPath)
  * Manages HLS transcoding via local HTTP server
  */
 export class Transcoder {
-    constructor() {
+    constructor({ onRepairProgress = null } = {}) {
         this.server = null
         this.port = null
+        this.onRepairProgress = onRepairProgress
         this.tempDir = join(app.getPath('temp'), 'froyo-transcode')
         this.repairDir = join(app.getPath('temp'), 'froyo-repair') // Persistent repair storage
         this.activeTranscodes = new Map() // hash -> Set<ffmpeg command>
         this.intentionalStops = new Set() // hash (true if stopped explicitly)
+        this.activeRepairs = new Map() // hash -> repair state
+        this.repairQueue = [] // { filePath, hash, resolve, reject }
+        this.repairProcesses = new Map() // hash -> ChildProcess
+        this.cancelledRepairs = new Set() // hash
+        this.repairCleanupTimers = new Map() // hash -> Timeout
+        this.isRepairing = false
+        this.repairCacheTTL = 5000
+        this.lastCacheSizeUpdate = 0
+        this.cachedRepairSize = 0
 
         // Platform-specific encoder selection — verified async after init
         this.encoder = this.detectEncoder()
@@ -475,6 +490,11 @@ export class Transcoder {
                 const isPlaylistRequest = filename.endsWith('.m3u8')
                 if (isPlaylistRequest) {
                     const selectedAudioTrack = parseAudioTrack(url.searchParams.get('audioTrack'))
+                    if (this.activeRepairs.has(hash) && this.activeRepairs.get(hash)?.status !== 'complete') {
+                        res.writeHead(409, { 'X-FroYo-Repairing': '1', 'Retry-After': '5' })
+                        res.end('Repairing')
+                        return
+                    }
                     if (!existsSync(filePath)) {
                         const originalFile = url.searchParams.get('file')
                         if (!originalFile) {
@@ -492,7 +512,7 @@ export class Transcoder {
                             if (!content.includes('#EXT-X-ENDLIST')) {
                                 console.log('[Transcoder] Found incomplete playlist with no active process. Restarting:', hash)
                                 const originalFile = url.searchParams.get('file')
-                                if (originalFile) {
+                                if (originalFile && !this.activeRepairs.has(hash)) {
                                     await this.startTranscoding(originalFile, hash, false, { selectedAudioTrack })
                                 }
                             }
@@ -504,6 +524,11 @@ export class Transcoder {
                     // Wait for playlist/master to be created (max 60s for 4K files)
                     let attempts = 0
                     while (!existsSync(filePath) && attempts < 120) {
+                        if (this.activeRepairs.has(hash) && this.activeRepairs.get(hash)?.status !== 'complete') {
+                            res.writeHead(409, { 'X-FroYo-Repairing': '1', 'Retry-After': '5' })
+                            res.end('Repairing')
+                            return
+                        }
                         await new Promise(r => setTimeout(r, 500))
                         attempts++
                     }
@@ -609,47 +634,273 @@ export class Transcoder {
         return possiblePaths[0] // Return default to allow error to bubble up normally
     }
 
+    getActiveRepairs() {
+        return Array.from(this.activeRepairs.values()).map(serializeRepairState)
+    }
+
+    emitRepairProgress() {
+        this.onRepairProgress?.(this.getActiveRepairs())
+    }
+
+    async getRepairCacheSize() {
+        const now = Date.now()
+        if (now - this.lastCacheSizeUpdate < this.repairCacheTTL) {
+            return this.cachedRepairSize
+        }
+        let totalSize = 0
+        try {
+            const entries = await readdir(this.repairDir, { withFileTypes: true })
+            for (const entry of entries) {
+                const entryPath = join(this.repairDir, entry.name)
+                if (entry.isDirectory()) {
+                    const files = await readdir(entryPath, { withFileTypes: true })
+                    for (const file of files) {
+                        if (file.isFile()) {
+                            totalSize += (await stat(join(entryPath, file.name))).size
+                        }
+                    }
+                } else if (entry.isFile()) {
+                    totalSize += (await stat(entryPath)).size
+                }
+            }
+        } catch (error) {
+            if (error?.code !== 'ENOENT') {
+                console.error('[Transcoder] Error calculating repair cache size:', error)
+            }
+            return 0
+        }
+        this.cachedRepairSize = totalSize
+        this.lastCacheSizeUpdate = now
+        return totalSize
+    }
+
+    async clearRepairCache() {
+        let clearedCount = 0
+        try {
+            const entries = await readdir(this.repairDir, { withFileTypes: true })
+            const activeRepairHashes = new Set(this.activeRepairs.keys())
+            const activeTranscodeHashes = new Set(this.activeTranscodes.keys())
+            for (const entry of entries) {
+                if (!entry.isDirectory()) continue
+                if (shouldPreserveRepairDir(entry.name, activeRepairHashes, activeTranscodeHashes)) continue
+                await rm(join(this.repairDir, entry.name), { recursive: true, force: true })
+                clearedCount++
+            }
+        } catch (error) {
+            if (error?.code !== 'ENOENT') throw error
+        }
+        this.lastCacheSizeUpdate = 0
+        this.cachedRepairSize = 0
+        return { success: true, clearedCount }
+    }
+
     /**
-     * Repair file using HandBrakeCLI
+     * Repair file using HandBrakeCLI (single-job queue with progress tracking)
      */
     async repairFile(filePath, hash) {
+        if (this.activeRepairs.has(hash)) {
+            const existing = this.activeRepairs.get(hash)
+            if (existing?.status === 'queued' || existing?.status === 'starting' || existing?.status === 'repairing') {
+                return new Promise((resolve, reject) => {
+                    const queued = this.repairQueue.find(job => job.hash === hash)
+                    if (queued) {
+                        const prevResolve = queued.resolve
+                        const prevReject = queued.reject
+                        queued.resolve = (val) => { prevResolve(val); resolve(val) }
+                        queued.reject = (err) => { prevReject(err); reject(err) }
+                    } else {
+                        reject(new Error('Repair already in progress'))
+                    }
+                })
+            }
+        }
+        const pendingTimer = this.repairCleanupTimers.get(hash)
+        if (pendingTimer) {
+            clearTimeout(pendingTimer)
+            this.repairCleanupTimers.delete(hash)
+        }
+        this.cancelledRepairs.delete(hash)
+
+        return new Promise((resolve, reject) => {
+            this.repairQueue.push({ filePath, hash, resolve, reject })
+            this.activeRepairs.set(hash, {
+                id: hash,
+                name: basename(filePath),
+                progress: 0,
+                eta: 'Pending...',
+                speed: '0 fps',
+                status: 'queued',
+                error: null
+            })
+            this.emitRepairProgress()
+            this.processRepairQueue()
+        })
+    }
+
+    async processRepairQueue() {
+        if (this.isRepairing || this.repairQueue.length === 0) return
+        this.isRepairing = true
+
+        const { filePath, hash, resolve, reject } = this.repairQueue.shift()
+        if (this.cancelledRepairs.has(hash)) {
+            this.cancelledRepairs.delete(hash)
+            this.isRepairing = false
+            this.emitRepairProgress()
+            reject(new Error('Repair cancelled by user'))
+            this.processRepairQueue()
+            return
+        }
+
         const handbrakePath = this.getHandBrakePath()
         // Save to persistent repair directory, NOT the volatile cache dir
         const outputDir = join(this.repairDir, hash)
         const outputPath = join(outputDir, 'repaired.mp4')
+        const fileName = basename(filePath)
 
         console.log(`[Transcoder] Attempting repair with HandBrake: ${filePath} -> ${outputPath}`)
 
-        // Ensure directory exists
-        await mkdir(outputDir, { recursive: true })
+        try {
+            await mkdir(outputDir, { recursive: true })
+        } catch (error) {
+            this.activeRepairs.delete(hash)
+            this.isRepairing = false
+            this.emitRepairProgress()
+            reject(error)
+            this.processRepairQueue()
+            return
+        }
 
-        return new Promise((resolve, reject) => {
-            const hb = spawn(handbrakePath, [
-                '-i', filePath,
-                '-o', outputPath,
-                '--preset', 'Fast 1080p30',
-                '--format', 'av_mp4'
-            ])
+        const repairState = this.activeRepairs.get(hash) || { id: hash, name: fileName, progress: 0, speed: '0 fps', error: null }
+        repairState.status = 'starting'
+        repairState.eta = 'Calculating...'
+        this.activeRepairs.set(hash, repairState)
+        this.emitRepairProgress()
 
-            hb.stdout.on('data', (data) => console.log(`[HandBrake] ${data}`))
-            hb.stderr.on('data', (data) => console.log(`[HandBrake] ${data}`))
+        const hb = spawn(handbrakePath, [
+            '-i', filePath,
+            '-o', outputPath,
+            '--preset', 'Fast 1080p30',
+            '--format', 'av_mp4'
+        ])
+        this.repairProcesses.set(hash, hb)
 
-            hb.on('close', (code) => {
-                if (code === 0) {
-                    console.log('[Transcoder] Repair successful')
-                    resolve(outputPath)
-                } else {
-                    reject(new Error(`HandBrake failed with code ${code}`))
+        let lastEmit = Date.now()
+        let outputBuffer = ''
+
+        const processOutput = (data) => {
+            if (this.cancelledRepairs.has(hash)) return
+            outputBuffer += data.toString()
+            const lines = outputBuffer.split(/[\r\n]+/)
+            outputBuffer = lines.pop() || ''
+
+            for (const line of lines) {
+                const parsed = parseHandBrakeProgress(line)
+                if (parsed) {
+                    repairState.progress = parsed.progress
+                    repairState.speed = parsed.speed
+                    repairState.eta = parsed.eta
+                    repairState.status = 'repairing'
+                    if (Date.now() - lastEmit > 1000) {
+                        this.emitRepairProgress()
+                        lastEmit = Date.now()
+                    }
                 }
-            })
+            }
+        }
+
+        hb.stdout.on('data', processOutput)
+        hb.stderr.on('data', processOutput)
+
+        hb.on('error', (error) => {
+            console.error('[Transcoder] HandBrake spawn error:', error)
         })
+
+        hb.on('close', async (code) => {
+            this.repairProcesses.delete(hash)
+            this.isRepairing = false
+            this.lastCacheSizeUpdate = 0
+
+            if (this.cancelledRepairs.has(hash)) {
+                this.cancelledRepairs.delete(hash)
+                this.activeRepairs.delete(hash)
+                await rm(outputDir, { recursive: true, force: true }).catch(() => {})
+                this.emitRepairProgress()
+                reject(new Error('Repair cancelled by user'))
+                this.processRepairQueue()
+                return
+            }
+
+            if (code === 0) {
+                console.log('[Transcoder] Repair successful')
+                repairState.status = 'complete'
+                repairState.progress = 100
+                repairState.eta = 'Done'
+                this.emitRepairProgress()
+                const timer = setTimeout(() => {
+                    this.repairCleanupTimers.delete(hash)
+                    this.activeRepairs.delete(hash)
+                    this.emitRepairProgress()
+                }, 2000)
+                timer.unref?.()
+                this.repairCleanupTimers.set(hash, timer)
+                resolve(outputPath)
+            } else {
+                console.error(`[Transcoder] HandBrake failed with code ${code}`)
+                repairState.status = 'error'
+                repairState.error = `HandBrake exited with code ${code}`
+                this.emitRepairProgress()
+                reject(new Error(repairState.error))
+            }
+
+            this.processRepairQueue()
+        })
+    }
+
+    async cancelRepair(hash) {
+        if (!hash) return
+        const pendingTimer = this.repairCleanupTimers.get(hash)
+        if (pendingTimer) {
+            clearTimeout(pendingTimer)
+            this.repairCleanupTimers.delete(hash)
+        }
+
+        const queueIndex = this.repairQueue.findIndex(job => job.hash === hash)
+        if (queueIndex > -1) {
+            const [job] = this.repairQueue.splice(queueIndex, 1)
+            this.activeRepairs.delete(hash)
+            this.emitRepairProgress()
+            job.reject(new Error('Repair cancelled by user'))
+            return
+        }
+
+        const running = this.repairProcesses.get(hash)
+        if (running) {
+            this.cancelledRepairs.add(hash)
+            try {
+                running.kill('SIGTERM')
+                const killTimer = setTimeout(() => {
+                    if (this.repairProcesses.get(hash) === running) {
+                        try { running.kill('SIGKILL') } catch {}
+                    }
+                }, 3000)
+                killTimer.unref?.()
+            } catch {}
+            return
+        }
+
+        this.activeRepairs.delete(hash)
+        if (!this.activeTranscodes.has(hash)) {
+            await rm(join(this.repairDir, hash), { recursive: true, force: true }).catch(() => {})
+            this.lastCacheSizeUpdate = 0
+        }
+        this.emitRepairProgress()
     }
 
     /**
      * Start FFmpeg transcoding process
      */
     async startTranscoding(filePath, hash, isRetry = false, options = {}) {
-        if (this.activeTranscodes.has(hash)) return // Already running
+        if (this.activeTranscodes.has(hash) || (this.activeRepairs.has(hash) && this.activeRepairs.get(hash)?.status !== 'complete')) return // Already running or repairing
         await this.encoderReady // Ensure encoder detection has completed
 
         const cacheDir = join(this.tempDir, hash)
@@ -980,6 +1231,20 @@ export class Transcoder {
             }
         }
         this.activeTranscodes.clear()
+
+        // Cancel queued repairs and kill active HandBrake processes
+        for (const timer of this.repairCleanupTimers.values()) clearTimeout(timer)
+        this.repairCleanupTimers.clear()
+        while (this.repairQueue.length > 0) {
+            const job = this.repairQueue.shift()
+            job.reject(new Error('Transcoder stopped'))
+        }
+        for (const [hash, proc] of this.repairProcesses) {
+            this.cancelledRepairs.add(hash)
+            try { proc.kill('SIGKILL') } catch {}
+        }
+        this.repairProcesses.clear()
+        this.activeRepairs.clear()
 
         console.log('[Transcoder] Stopped')
     }

@@ -4,6 +4,17 @@ This document tracks major feature implementations, architectural improvements, 
 
 ## ✅ Completed Improvements
 
+### Jobs & Repair UI
+**Goal:** Provide background visibility and cancellation for HandBrake video repair jobs plus repair cache management.
+-   **Status:** **COMPLETED** (rebased and hardened from PR #9 onto `stable_base`).
+-   **Key Implementations:**
+    -   `electron/src/main/repair-helpers.js`: Pure helpers for HandBrake progress parsing, IPC-safe repair serialization, and active repair/transcode cache preservation.
+    -   `electron/src/main/transcoder.js`: Single-job repair queue with real process tracking and `SIGTERM`/`SIGKILL` cancellation, async cache sizing/clearing (protecting both active repairs and active transcodes), and HTTP `409` + `X-FroYo-Repairing: 1` responses while repairing.
+    -   `electron/src/main/app.js`: IPC handlers (`get-active-repairs`, `get-repair-cache-size`, `clear-repair-cache`, `cancel-repair`) with event-driven progress updates via `onRepairProgress`.
+    -   `common/modules/jobs.js`: Electron-guarded store using `IPC.on`/`IPC.off` (works under `contextIsolation: true`) with clean teardown and no leaked polling interval.
+    -   `common/routes/torrentManager/TorrentPage.svelte` & `components/RepairCard.svelte`: Downloads/Repairs tabs preserving the empty-state layout and header-aligned cache controls (no fixed viewport overlays).
+    -   `common/routes/player/PlayerPage.svelte`: Stops HLS retries only on explicit repairing responses (`409` / `X-FroYo-Repairing: 1`), not arbitrary `404`s.
+
 ### 1. Multi-Media Support (Media Extension Overhaul)
 **Goal:** Extend FroYo to support TV Shows, Movies, and mixed media types while preserving Anime functionality.
 -   **Core Plans:** [Media Extension Plan](archive/MEDIA_EXTENSION_PLAN.md), [TMDB Analysis](archive/TMDB_COMPATIBILITY_ANALYSIS.md)
