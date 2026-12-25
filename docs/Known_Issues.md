@@ -15,6 +15,10 @@ This document tracks technical hurdles, their root causes, and implemented solut
 
 **RESOLVED** — Windows CI received `ERR_PNPM_FETCH_404` for `matroska-metadata@1.0.8`. Its pinned `ebml-iterator@1.0.5` dependency was also unavailable. `client/package.json:6` now directs frozen installs to copies of the original sources in `client/vendor/`. The npm and Yarn registry endpoints both returned 404 for the pinned releases.
 
+### Windows native build could not find a supported Visual Studio
+
+**RESOLVED** — The Node 22 toolchain could not build `@paymoapp/electron-shutdown-handler` on `windows-latest`, where the runner provided Visual Studio 2026. `.github/workflows/main.yml:19` uses the Windows Server 2022 image, which provides Visual Studio 2022.
+
 ### Last Watched Reused the Active Now Playing Toggle
 > **Status**: **RESOLVED**
 > **Resolution**: Split retained `Last Watched` clicks from active `Now Playing` clicks so history state always opens the details modal first.

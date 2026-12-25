@@ -15,7 +15,8 @@ env:
 
 jobs:
   release-windows:
-    runs-on: windows-latest
+    # The native shutdown handler's node-gyp requires Visual Studio 2022.
+    runs-on: windows-2022
 
     steps:
       - name: Check out Git repository

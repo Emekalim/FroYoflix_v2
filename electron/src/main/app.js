@@ -250,7 +250,11 @@ export default class App {
       })
     })
 
-    ipcMain.on('webtorrent-reload', () => { if (!this.mainWindow?.isDestroyed() && !this.webtorrentWindow?.isDestroyed()) this.webtorrentWindow.webContents.postMessage('webtorrent-reload', null) })
+    ipcMain.on('webtorrent-reload', () => {
+      if (this.mainWindow?.isDestroyed() || this.webtorrentWindow?.isDestroyed()) return
+      this.torrentStreamPort = null
+      this.webtorrentWindow.webContents.postMessage('webtorrent-reload', null)
+    })
 
     let authWindow
     ipcMain.on('open-auth', (event, url) => {
@@ -506,7 +510,6 @@ export default class App {
   setWebTorrentWindow(crashed = false) {
     if (!crashed || ++this.webTorrentCrashes < 5) {
       if (crashed) {
-        this.torrentStreamPort = null
         const timeout = setTimeout(() => {
           this.timeouts.delete(timeout)
           if (this.webTorrentCrashes < 5) this.webTorrentCrashes = 0
@@ -525,7 +528,10 @@ export default class App {
       if (development) this.webtorrentWindow.webContents.openDevTools({ mode: 'detach' })
       if (crashed) this.mainWindow.webContents.send('webtorrent-crashed')
       this.webtorrentWindow.on('closed', () => this.destroy())
-      this.webtorrentWindow.webContents.on('render-process-gone', async (e, { reason }) => {
+      const torrentWindow = this.webtorrentWindow
+      torrentWindow.webContents.on('render-process-gone', (e, { reason }) => {
+        if (torrentWindow !== this.webtorrentWindow) return
+        this.torrentStreamPort = null
         if (reason === 'crashed') this.setWebTorrentWindow(true)
       })
     }

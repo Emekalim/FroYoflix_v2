@@ -845,7 +845,7 @@ export class Transcoder {
         // All audio tracks are also produced as separate EXT-X-MEDIA playlists so
         // that hls.js in the native player can still offer full track switching.
 
-        const defaultStream = audioStreams[defaultAudioIndex]
+        const defaultStream = audioStreams[Math.max(0, defaultAudioIndex)]
 
         const args = []
 

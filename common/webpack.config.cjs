@@ -84,7 +84,8 @@ module.exports = (parentDir, alias = {}, aliasFields = 'browser', filename = 'ap
     }),
     new CopyWebpackPlugin({
       patterns: [
-        { from: join(__dirname, 'public') }
+        { from: join(__dirname, 'public') },
+        { from: resolve(__dirname, '..', 'client', 'vendor', 'LICENSE'), to: 'licenses/matroska.txt' }
       ]
     }),
     new HtmlWebpackPlugin({

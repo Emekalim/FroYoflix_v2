@@ -11,7 +11,12 @@ import { buildHlsMasterPlaylist, getDefaultAudioTrack, parseAudioTrack } from '.
   assert.equal(getDefaultAudioTrack(streams, absent), 1)
   assert.equal(getDefaultAudioTrack(streams, parseAudioTrack('0')), 0)
   assert.equal(getDefaultAudioTrack(streams, parseAudioTrack('9')), 1)
-  assert.equal(getDefaultAudioTrack([{}], null), 0)
+  assert.equal(getDefaultAudioTrack([{}], null), -1)
+  const master = buildHlsMasterPlaylist({
+    videoUri: 'video.m3u8',
+    audioRenditions: [{ uri: 'audio_0.m3u8', language: 'eng' }, { uri: 'audio_1.m3u8', language: 'jpn' }]
+  })
+  assert.ok(!master.includes('DEFAULT=YES'))
 }
 
 {

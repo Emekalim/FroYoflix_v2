@@ -16,8 +16,7 @@ export function parseAudioTrack(value) {
 export function getDefaultAudioTrack(streams, selectedTrack) {
   selectedTrack = parseAudioTrack(selectedTrack)
   if (selectedTrack != null && selectedTrack < streams.length) return selectedTrack
-  const declaredDefault = streams.findIndex(stream => truthy(stream.disposition?.default))
-  return declaredDefault >= 0 ? declaredDefault : 0
+  return streams.findIndex(stream => truthy(stream.disposition?.default))
 }
 
 /**
@@ -38,10 +37,7 @@ export function buildHlsMasterPlaylist({ videoUri, audioRenditions = [] }) {
     return lines.join('\n') + '\n'
   }
 
-  const defaultIndex = (() => {
-    const explicit = audios.findIndex((a) => truthy(a.isDefault))
-    return explicit >= 0 ? explicit : 0
-  })()
+  const defaultIndex = audios.findIndex((a) => truthy(a.isDefault))
 
   for (let index = 0; index < audios.length; index += 1) {
     const audio = audios[index]
