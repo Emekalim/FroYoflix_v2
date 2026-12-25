@@ -30,15 +30,24 @@ declare global {
         releaseDate: string
         channel: string
         dismissedVersion: string
+        downloadUrl: string
+        manualDownloadOnly: boolean
         error: { message: string, stage: string, manual: boolean } | null
         manualCheckInFlight: boolean
         canDownload: boolean
         canInstall: boolean
+        autoInstallSupported: boolean
+        autoInstallEnabled: boolean
+        autoInstallPending: boolean
+        autoInstallDeadline: number
       } | null>
       checkForUpdates: (options?: { manual?: boolean }) => Promise<boolean>
       downloadUpdate: () => Promise<boolean>
       installUpdate: () => Promise<boolean>
       dismiss: (options: { kind: 'skip-version' | 'remind-later' }) => Promise<boolean>
+      setAutoInstallEnabled: (enabled: boolean) => Promise<boolean>
+      cancelAutoInstall: () => Promise<boolean>
+      setAutoInstallDeferred: (deferred: boolean) => Promise<boolean>
     }
   }
   interface EventTarget {

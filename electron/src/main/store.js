@@ -37,9 +37,17 @@ class Store {
   }
 
   /**
-   * Deletes the JSON file completely.
+   * Deletes a single key when provided, or removes the JSON file when called with no key.
+   * @param {string} [key]
    */
-  delete() {
+  delete (key) {
+    if (key !== undefined) {
+      if (Object.prototype.hasOwnProperty.call(this.data, key)) {
+        delete this.data[key]
+        writeFileSync(this.path, JSON.stringify(this.data))
+      }
+      return
+    }
     if (existsSync(this.path)) unlinkSync(this.path)
   }
 }

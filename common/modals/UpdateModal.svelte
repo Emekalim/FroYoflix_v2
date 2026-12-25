@@ -60,7 +60,7 @@
         IPC.emit("notification", {
           title: "Update Available!",
           message:
-            state.phase === UPDATE_PHASES.DOWNLOADED
+            state.phase === ELECTRON_UPDATE_PHASES.DOWNLOADED
               ? `An update to v${state.targetVersion} has been downloaded and is ready to install.`
               : `An update to v${state.targetVersion} is available for download.`,
           button: [
@@ -110,12 +110,15 @@
 </script>
 
 <script>
+  import { onDestroy, onMount } from "svelte";
   import {
+    cancelAutoInstall,
     checkForUpdates,
     dismissUpdate,
     downloadUpdate,
     getUpdaterStatusMessage,
     installUpdate,
+    setAutoInstallDeferred,
     updaterState,
     UPDATE_PHASES,
     shouldShowUpdateModal,
@@ -123,8 +126,46 @@
 
   let androidUpdating = false;
   let updatePromise = createDeferred();
+  let isFullscreen = false;
+  let lastAutoInstallDeferred = null;
+  let countdownNow = Date.now();
+  let countdownTimer = null;
+
+  function syncFullscreen() {
+    isFullscreen = Boolean(document.fullscreenElement);
+  }
+
+  onMount(() => {
+    syncFullscreen();
+    document.addEventListener("fullscreenchange", syncFullscreen);
+  });
+
+  onDestroy(() => {
+    document.removeEventListener("fullscreenchange", syncFullscreen);
+    clearInterval(countdownTimer);
+  });
 
   $: electronState = $updaterState;
+  $: autoInstallDeferred = isFullscreen || $page === page.PLAYER;
+  $: if (!SUPPORTS.isAndroid && autoInstallDeferred !== lastAutoInstallDeferred) {
+    lastAutoInstallDeferred = autoInstallDeferred;
+    setAutoInstallDeferred(autoInstallDeferred);
+  }
+  $: if (
+    !SUPPORTS.isAndroid &&
+    electronState.autoInstallPending &&
+    electronState.autoInstallDeadline > 0
+  ) {
+    if (!countdownTimer) {
+      countdownNow = Date.now();
+      countdownTimer = setInterval(() => {
+        countdownNow = Date.now();
+      }, 250);
+    }
+  } else if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
   $: activeUpdateVersion = SUPPORTS.isAndroid
     ? $androidUpdateVersion
     : electronState.targetVersion || latestVersion;
@@ -236,7 +277,7 @@
     if (!activeUpdateVersion && electronState.phase === UPDATE_PHASES.ERROR) {
       return "The app could not complete the last update action.";
     }
-    return getUpdaterStatusMessage(electronState);
+    return getUpdaterStatusMessage(electronState, countdownNow);
   }
 
   async function confirmElectron() {
@@ -437,12 +478,21 @@
       </div>
     {:else}
       <div class="d-flex my-20 flex-column-reverse flex-md-row font-enlarge-14">
-        <button
-          class="btn btn-close mr-5 font-weight-bold rounded-2 w-full mt-10 mt-md-0 py-10 h-auto py-md-2 w-md-auto px-md-30"
-          type="button"
-          disabled={updating}
-          on:click={() => close(true)}>{SUPPORTS.isAndroid ? "Not now" : "Remind Me Later"}</button
-        >
+        {#if !SUPPORTS.isAndroid && electronState.phase === UPDATE_PHASES.DOWNLOADED && electronState.autoInstallPending}
+          <button
+            class="btn btn-close mr-5 font-weight-bold rounded-2 w-full mt-10 mt-md-0 py-10 h-auto py-md-2 w-md-auto px-md-30"
+            type="button"
+            disabled={updating}
+            on:click={() => cancelAutoInstall()}>Cancel Auto-Install</button
+          >
+        {:else}
+          <button
+            class="btn btn-close mr-5 font-weight-bold rounded-2 w-full mt-10 mt-md-0 py-10 h-auto py-md-2 w-md-auto px-md-30"
+            type="button"
+            disabled={updating}
+            on:click={() => close(true)}>{SUPPORTS.isAndroid ? "Not now" : "Remind Me Later"}</button
+          >
+        {/if}
         <button
           class="btn btn-secondary update-button position-relative overflow-hidden border-0 text-dark font-weight-bold ml-md-auto rounded-2 w-full py-10 h-auto py-md-2 w-md-auto px-md-30"
           type="button"

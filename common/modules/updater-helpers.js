@@ -26,6 +26,10 @@ export function createDefaultUpdaterState(overrides = {}) {
     manualCheckInFlight: false,
     canDownload: false,
     canInstall: false,
+    autoInstallSupported: false,
+    autoInstallEnabled: false,
+    autoInstallPending: false,
+    autoInstallDeadline: 0,
     ...overrides
   }
 }
@@ -61,7 +65,12 @@ export function getUpdaterPrimaryAction(state) {
   }
 }
 
-export function getUpdaterStatusMessage(state) {
+export function getAutoInstallRemainingSeconds(state, now = Date.now()) {
+  if (!state?.autoInstallPending || !state?.autoInstallDeadline) return 0
+  return Math.max(0, Math.ceil((state.autoInstallDeadline - now) / 1000))
+}
+
+export function getUpdaterStatusMessage(state, now = Date.now()) {
   switch (state.phase) {
     case UPDATE_PHASES.CHECKING:
       return 'Looking for a newer release.'
@@ -74,6 +83,16 @@ export function getUpdaterStatusMessage(state) {
     case UPDATE_PHASES.DOWNLOADING:
       return `Downloading v${state.targetVersion || ''} ${state.downloadProgress ? `(${Math.round(state.downloadProgress)}%)` : ''}`.trim()
     case UPDATE_PHASES.DOWNLOADED:
+      if (state.autoInstallPending) {
+        const versionLabel = state.targetVersion ? `v${state.targetVersion}` : 'The update'
+        if (state.autoInstallDeadline > 0) {
+          const seconds = getAutoInstallRemainingSeconds(state, now)
+          return seconds > 0
+            ? `${versionLabel} is ready. Installing automatically in ${seconds}s...`
+            : `${versionLabel} is ready. Installing automatically now...`
+        }
+        return `${versionLabel} is ready. It will install automatically once you leave the player.`
+      }
       return state.targetVersion ? `v${state.targetVersion} has been downloaded and is ready to install.` : 'An update is ready to install.'
     case UPDATE_PHASES.INSTALLING:
       return 'Closing the app and preparing the update.'
