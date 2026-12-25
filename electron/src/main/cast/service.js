@@ -12,6 +12,7 @@ const { Client, DefaultMediaReceiver } = require('castv2-client')
 const { ipcMain } = electron
 
 const RECEIVER_APP_ID = DefaultMediaReceiver.APP_ID
+const CAST_LOAD_TIMEOUT_MS = 45000
 
 function createDefaultState() {
   return {
@@ -97,6 +98,29 @@ function getLanIp() {
   }
   const privateAddr = candidates.find(c => c.isPrivate)
   return (privateAddr || candidates[0])?.address || null
+}
+
+// Diagnostics: these lines go to the app log file (main.log).
+function describeInterfaces() {
+  return Object.entries(os.networkInterfaces()).flatMap(([name, addresses = []]) => addresses
+    .filter(iface => iface.family === 'IPv4' && !iface.internal)
+    .map(iface => `${name}=${iface.address}`))
+}
+
+function redactCastUrl(url) {
+  return typeof url === 'string' ? url.replace(/\/[0-9a-f]{48}\//, '/<token>/') : url
+}
+
+function describeMediaMessage(message) {
+  const status = Array.isArray(message?.status) ? message.status[0] : null
+  return {
+    type: message?.type,
+    playerState: status?.playerState ?? null,
+    idleReason: status?.idleReason ?? null,
+    detailedErrorCode: message?.detailedErrorCode ?? status?.extendedStatus?.detailedErrorCode ?? null,
+    reason: message?.reason ?? null,
+    extendedStatus: status?.extendedStatus?.playerState ?? null
+  }
 }
 
 function contentTypeFromUrl(url) {
@@ -428,6 +452,15 @@ export class CastSenderService {
   handleReceiverUp(service) {
     const receiver = toReceiverRecord(service)
     if (!receiver.ipAddress) return
+    if (this.receivers.get(receiver.id)?.ipAddress !== receiver.ipAddress) {
+      console.info('[Cast] Receiver found', {
+        name: receiver.friendlyName,
+        model: receiver.modelName,
+        ipAddress: receiver.ipAddress,
+        port: receiver.port,
+        addresses: service.addresses || []
+      })
+    }
     this.receivers.set(receiver.id, receiver)
     this.updateState({
       bridgeStatus: 'ready',
@@ -599,6 +632,15 @@ export class CastSenderService {
       if (this.client === client) client.close()
     })
 
+    let lastMediaMessage = null
+    player.media?.on?.('message', (message) => {
+      const summary = JSON.stringify(describeMediaMessage(message))
+      if (summary === lastMediaMessage) return
+      lastMediaMessage = summary
+      console.info('[Cast] Receiver media message', summary)
+    })
+    console.info('[Cast] Session started', { receiver: receiver.friendlyName, ipAddress: receiver.ipAddress })
+
     player.on('status', () => {
       this.updateState({
         bridgeStatus: 'ready',
@@ -629,10 +671,24 @@ export class CastSenderService {
     const source = getCastSource(payload.url, this.transcoder.port, torrentStreamPort)
     if (source.torrentUrl) source.isAvailable = () => this.getTorrentStreamPort() === torrentStreamPort
     const transcode = source.transcode || /\.(mkv|avi|wmv|flv|ts|m2ts)$/i.test(source.filePath || '')
-    const hlsDirectory = transcode
-      ? await this.transcoder.prepareCastHls(source.filePath, parseAudioTrack(payload.selectedAudioTrack), signal)
+    const hls = transcode
+      ? await this.transcoder.prepareCastHls(source.filePath, parseAudioTrack(payload.selectedAudioTrack), {
+        startTime: payload.startTime,
+        signal
+      })
       : null
-    const media = hlsDirectory ? { hlsDirectory } : source.remoteUrl ? null : source
+    const hlsDirectory = hls?.hlsDirectory || null
+    let media = source.remoteUrl ? null : source
+    if (hlsDirectory) {
+      const { audioRendition } = hls
+      media = {
+        hlsDirectory,
+        // A non-default audio track: serve each video segment remuxed with that track.
+        resolveSegment: audioRendition == null
+          ? null
+          : (name, requestSignal) => this.transcoder.getCastAudioSegment(hlsDirectory, audioRendition, name, requestSignal)
+      }
+    }
     const selectedSubtitle = payload.selectedSubtitle
     const sourcePath = getSubtitleSourcePath(selectedSubtitle)
     let subtitlePath
@@ -645,12 +701,21 @@ export class CastSenderService {
     }
 
     signal.throwIfAborted()
+    const host = getLanIp()
+    console.info('[Cast] Preparing media', {
+      source: hlsDirectory ? 'transcoded HLS' : source.torrentUrl ? 'torrent stream' : source.filePath ? 'local file' : 'remote URL',
+      audioRendition: hls?.audioRendition ?? null,
+      serveFrom: host,
+      receiverAddress: this.receiverAddress,
+      interfaces: describeInterfaces()
+    })
     const { mediaUrl, subtitleUrl } = await startCastMediaServer({
-      host: getLanIp(),
+      host,
       receiverAddress: this.receiverAddress,
       media,
       subtitlePath,
-      signal
+      signal,
+      onRequest: (request) => console.info('[Cast] Media request', request)
     })
     return {
       url: mediaUrl || source.remoteUrl,
@@ -700,17 +765,36 @@ export class CastSenderService {
       const loadOptions = { autoplay: true }
       if (Number.isFinite(payload.startTime) && payload.startTime > 0) loadOptions.currentTime = payload.startTime
       if (tracks.length) loadOptions.activeTrackIds = [1]
+      console.info('[Cast] Loading media on receiver', {
+        url: redactCastUrl(url),
+        contentType,
+        startTime: loadOptions.currentTime ?? 0,
+        subtitles: tracks.length > 0
+      })
 
       const loadStatus = await new Promise((resolve, reject) => {
-        const onAbort = () => reject(signal.reason)
-        signal.addEventListener('abort', onAbort, { once: true })
-        player.load(media, loadOptions, (error, status) => {
+        // castv2-client waits for the receiver's reply with no timeout of its own.
+        // If the device cannot fetch or play the stream, fail instead of hanging.
+        const timeout = setTimeout(() => {
+          finish(new Error('The Cast device did not start playing the video. It may not be able to reach this computer or play this file.'))
+        }, CAST_LOAD_TIMEOUT_MS)
+        timeout.unref?.()
+        const onAbort = () => finish(signal.reason)
+        function finish (error, status) {
+          clearTimeout(timeout)
           signal.removeEventListener('abort', onAbort)
           if (error) reject(error)
           else resolve(status)
-        })
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        player.load(media, loadOptions, finish)
       })
       signal.throwIfAborted()
+      console.info('[Cast] Receiver accepted the load', {
+        mediaSessionId: loadStatus?.mediaSessionId ?? null,
+        playerState: loadStatus?.playerState ?? null,
+        idleReason: loadStatus?.idleReason ?? null
+      })
 
       if (loadStatus?.mediaSessionId != null && this.player === player && player.media && !player.media.currentSession) {
         player.media.currentSession = loadStatus
@@ -731,6 +815,9 @@ export class CastSenderService {
       })
       await this.refreshMediaState().catch(() => {})
       return this.getState()
+    } catch (error) {
+      if (!signal.aborted) console.warn('[Cast] Load failed:', error?.message || error)
+      throw error
     } finally {
       if (this.pendingMediaLoad === load) this.pendingMediaLoad = null
       if (this.activeMediaLoad !== load) load.abort()

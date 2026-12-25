@@ -3,6 +3,25 @@
 All notable changes to FroYo are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.0.0/) -->
 
+## [1.3.2] - 2026-12-25
+
+### Improved
+
+- Chromecast activity is now recorded in the app log, so casting problems can be diagnosed.
+
+## [1.3.1] - 2026-12-25
+
+### Improved
+
+- Windows video conversion now uses Intel Quick Sync or AMD graphics when there is no NVIDIA card, and uses the GPU for decoding when it falls back to software encoding.
+- Casting reuses the video already being converted for local playback instead of converting it a second time, so Cast starts faster.
+
+### Fixed
+
+- Fixed Chromecast connecting but never starting playback on Windows, which left Play showing "No active Cast media session."
+- Changing the audio track while casting now switches the audio on the Cast device.
+- Cast now shows an error if the device doesn't start playing within 45 seconds, and ignores play/pause/seek while the video is still loading.
+
 ## [1.3.0] - 2026-12-24
 
 ### Added

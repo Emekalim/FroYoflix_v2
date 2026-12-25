@@ -1,7 +1,7 @@
 import http from 'http'
 import { createHash } from 'crypto'
-import { statSync, existsSync, createReadStream, writeFileSync, copyFileSync } from 'fs'
-import { readdir, mkdir, rm, stat } from 'fs/promises'
+import { statSync, existsSync, createReadStream, readFileSync, writeFileSync, copyFileSync } from 'fs'
+import { readdir, mkdir, rename, rm, stat } from 'fs/promises'
 import { join, basename, dirname, extname } from 'path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { app } from 'electron'
@@ -25,6 +25,19 @@ import {
 import {
     buildSubtitleExtractionPlan
 } from './subtitle-extraction.js'
+import {
+    SOFTWARE_ENCODER,
+    getEncoderCandidates,
+    getEncoderPixelFormat,
+    getEncoderProbeArgs,
+    getEncoderSpeedArgs
+} from './encoder-options.js'
+import {
+    getCastAudioRemuxArgs,
+    getCastAudioRendition,
+    getCastAudioSegmentPaths,
+    isCastBufferReady
+} from './cast/hls-audio.js'
 
 // Set FFmpeg binary path — only require ffmpeg-static in dev (it's not bundled in the packaged app)
 const binaryExtension = process.platform === 'win32' ? '.exe' : ''
@@ -38,6 +51,10 @@ const ffprobeBinaryPath = app.isPackaged
 if (app.isPackaged && !existsSync(ffprobeBinaryPath)) {
     throw new Error(`[Transcoder] Missing bundled FFprobe binary at: ${ffprobeBinaryPath}`)
 }
+
+// Cast fails only after the transcode adds no segment for this long.
+const CAST_PREPARE_STALL_MS = 45000
+const CAST_AUDIO_SEGMENT_WAIT_MS = 15000
 
 console.log('[Transcoder] FFmpeg binary path:', ffmpegBinaryPath)
 ffmpeg.setFfmpegPath(ffmpegBinaryPath)
@@ -219,36 +236,22 @@ export class Transcoder {
      * Detect best hardware encoder for platform
      */
     detectEncoder() {
-        switch (process.platform) {
-            case 'darwin':
-                return 'h264_videotoolbox'
-            case 'win32':
-                // Prefer NVIDIA, but many Windows machines use AMD/Intel — test at transcode time
-                return 'h264_nvenc'
-            case 'linux':
-                return 'h264_vaapi'
-            default:
-                return 'libx264'
-        }
+        return getEncoderCandidates()[0] || SOFTWARE_ENCODER
     }
 
+    // Try each hardware encoder for this platform (Windows: NVIDIA, Intel Quick
+    // Sync, then AMD) and use the first one that can actually encode.
     async detectWorkingEncoder() {
-        if (this.encoder === 'libx264') return 'libx264'
-        return new Promise(resolve => {
-            const { execFile } = require('child_process')
-            // Probe encoder availability with a null input test
-            execFile(ffmpegBinaryPath, [
-                '-f', 'lavfi', '-i', 'nullsrc=s=64x64:d=1',
-                '-c:v', this.encoder, '-f', 'null', '-'
-            ], { timeout: 5000 }, (err) => {
-                if (err) {
-                    console.warn(`[Transcoder] ${this.encoder} unavailable, falling back to libx264`)
-                    resolve('libx264')
-                } else {
-                    resolve(this.encoder)
-                }
+        const { execFile } = require('child_process')
+        for (const encoder of getEncoderCandidates()) {
+            const works = await new Promise(resolve => {
+                execFile(ffmpegBinaryPath, getEncoderProbeArgs(encoder), { timeout: 10000 }, (err) => resolve(!err))
             })
-        })
+            if (works) return encoder
+            console.warn(`[Transcoder] ${encoder} unavailable`)
+        }
+        console.warn(`[Transcoder] No hardware encoder available, using ${SOFTWARE_ENCODER}`)
+        return SOFTWARE_ENCODER
     }
 
     /**
@@ -594,17 +597,103 @@ export class Transcoder {
         })
     }
 
-    async prepareCastHls(filePath, selectedAudioTrack, signal) {
-        const options = { selectedAudioTrack }
-        const hash = this.getCacheKey(filePath, options)
-        await this.ensureTranscoding(filePath, hash, options)
-        const deadline = Date.now() + 30000
-        do {
-            signal.throwIfAborted()
-            if (this.getTranscodeStatus(hash).firstSegmentExists) return join(this.tempDir, hash)
+    /**
+     * Prepare HLS output for Cast by reusing the transcode local playback uses
+     * (same cache key), so casting never starts a second encode of the file.
+     *
+     * Resolves once the playlist covers `startTime` plus a few segments.
+     * `audioRendition` is set when the chosen audio track is not the one muxed
+     * into the video segments; segments are then remuxed with that track's
+     * rendition on request (see getCastAudioSegment).
+     *
+     * @returns {Promise<{ hlsDirectory: string, audioRendition: number | null }>}
+     */
+    async prepareCastHls(filePath, selectedAudioTrack, { startTime = 0, signal } = {}) {
+        const hash = this.getCacheKey(filePath)
+        const audioRendition = await this.getCastAudioRenditionFor(filePath, hash, selectedAudioTrack)
+        await this.ensureTranscoding(filePath, hash)
+
+        // Fail only when the transcode stops making progress, not after a fixed
+        // time: slower machines can still cast once enough video exists.
+        let lastSegmentCount = -1
+        let lastProgressAt = Date.now()
+        for (;;) {
+            signal?.throwIfAborted()
+            const status = this.getTranscodeStatus(hash)
+            if (isCastBufferReady(status, startTime)) {
+                return { hlsDirectory: join(this.tempDir, hash), audioRendition }
+            }
+            if (status.segmentCount !== lastSegmentCount) {
+                lastSegmentCount = status.segmentCount
+                lastProgressAt = Date.now()
+            } else if (Date.now() - lastProgressAt > CAST_PREPARE_STALL_MS) {
+                throw new Error(status.active ? 'Timed out preparing Cast video' : 'Cast video preparation stopped')
+            }
             await delay(500, undefined, { signal })
-        } while (Date.now() < deadline)
-        throw new Error('Timed out preparing Cast video')
+        }
+    }
+
+    async getCastAudioRenditionFor(filePath, hash, selectedAudioTrack) {
+        if (parseAudioTrack(selectedAudioTrack) == null) return null
+        // Probe the same input the transcode uses (a repaired copy if one exists).
+        const repairedPath = join(this.repairDir, hash, 'repaired.mp4')
+        const inputPath = existsSync(repairedPath) ? repairedPath : filePath
+        try {
+            const metadata = await this.probe(inputPath)
+            const audioStreams = (metadata?.streams || []).filter((s) => s?.codec_type === 'audio')
+            return getCastAudioRendition(audioStreams, selectedAudioTrack)
+        } catch (error) {
+            console.warn('[Transcoder] Could not probe audio tracks for Cast:', error)
+            return null
+        }
+    }
+
+    /**
+     * Path to `segmentName` remuxed with audio rendition `audioIndex`
+     * (stream copy only, no re-encode). Results are cached next to the transcode.
+     */
+    async getCastAudioSegment(hlsDirectory, audioIndex, segmentName, signal) {
+        const paths = getCastAudioSegmentPaths(hlsDirectory, audioIndex, segmentName, join)
+        if (!paths || !existsSync(paths.videoPath)) return null
+        if (existsSync(paths.outputPath)) return paths.outputPath
+
+        this.castAudioRemuxes ||= new Map()
+        let pending = this.castAudioRemuxes.get(paths.outputPath)
+        if (!pending) {
+            pending = this.remuxCastAudioSegment(paths, signal)
+                .finally(() => this.castAudioRemuxes.delete(paths.outputPath))
+            this.castAudioRemuxes.set(paths.outputPath, pending)
+        }
+        return pending
+    }
+
+    async remuxCastAudioSegment(paths, signal) {
+        // The audio rendition can list segment k slightly after the video playlist does.
+        const deadline = Date.now() + CAST_AUDIO_SEGMENT_WAIT_MS
+        for (;;) {
+            signal?.throwIfAborted()
+            const playlist = existsSync(paths.audioPlaylistPath) ? readFileSync(paths.audioPlaylistPath, 'utf8') : ''
+            if (playlist.split(/\r?\n/).includes(paths.audioName)) break
+            if (playlist.includes('#EXT-X-ENDLIST') || Date.now() > deadline) return null
+            await delay(250, undefined, { signal })
+        }
+
+        await mkdir(paths.outputDirectory, { recursive: true })
+        const tempPath = `${paths.outputPath}.${process.pid}.${Date.now()}.tmp`
+        const { execFile } = require('child_process')
+        try {
+            await new Promise((resolve, reject) => {
+                execFile(ffmpegBinaryPath, getCastAudioRemuxArgs(paths.videoPath, paths.audioPath, tempPath), { timeout: 30000 }, (error) => {
+                    if (error) reject(error)
+                    else resolve()
+                })
+            })
+            await rename(tempPath, paths.outputPath)
+            return paths.outputPath
+        } catch (error) {
+            await rm(tempPath, { force: true }).catch(() => {})
+            throw error
+        }
     }
 
     /**
@@ -988,12 +1077,11 @@ export class Transcoder {
             } else {
                 outputOptions.push(
                     `-c:v`, this.encoder,
+                    ...getEncoderSpeedArgs(this.encoder)
                 )
-                if (this.encoder === 'libx264') outputOptions.push('-preset', 'ultrafast')
-                else outputOptions.push('-allow_sw', '1')
                 outputOptions.push(
                     // Chromecast rejects 10-bit H.264 output from 10-bit sources.
-                    '-pix_fmt', 'yuv420p',
+                    '-pix_fmt', getEncoderPixelFormat(this.encoder),
                     '-b:v', '10M',
                     '-maxrate', '12M',
                     '-bufsize', '24M',
@@ -1020,7 +1108,9 @@ export class Transcoder {
             // genpts is a demuxer flag — it only repairs broken source PTS when
             // applied to the input, not the output.
             const inputOptions = ['-fflags +genpts']
-            if (this.encoder !== 'libx264' && !useRepaired) inputOptions.push('-hwaccel auto')
+            // Hardware decoding also speeds up the software encoder (e.g. 4K HEVC 10-bit
+            // sources); FFmpeg falls back to software decoding when it is unavailable.
+            if (!useRepaired) inputOptions.push('-hwaccel auto')
 
             const command = ffmpeg(inputPath)
                 .inputOptions(inputOptions)
@@ -1100,7 +1190,7 @@ export class Transcoder {
 
         const args = []
 
-        if (this.encoder !== 'libx264' && !useRepaired) {
+        if (!useRepaired) {
             args.push('-hwaccel', 'auto')
         }
         // genpts is a demuxer flag — must precede -i to repair broken source PTS.
@@ -1110,12 +1200,11 @@ export class Transcoder {
         // Video output — mux video + default audio into the same segments so
         // Chromecast always has an audio source even if EXT-X-MEDIA is ignored.
         args.push('-map', '0:v:0', '-map', `0:${defaultStream.index}`, '-c:v', this.encoder)
-        if (this.encoder === 'libx264') args.push('-preset', 'ultrafast')
-        if (this.encoder !== 'libx264') args.push('-allow_sw', '1')
+        args.push(...getEncoderSpeedArgs(this.encoder))
         args.push(
             '-b:v', '10M', '-maxrate', '12M', '-bufsize', '24M',
             // Force 8-bit 4:2:0 output for Cast-compatible HLS variants.
-            '-pix_fmt', 'yuv420p',
+            '-pix_fmt', getEncoderPixelFormat(this.encoder),
             '-force_key_frames', 'expr:gte(t,n_forced*6)',
             // CFR output + async audio resampling keep A/V in sync on
             // VFR/jittery-PTS sources — passthrough timestamps drift on Cast.

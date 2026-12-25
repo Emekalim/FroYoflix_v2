@@ -894,6 +894,7 @@
     if (wasPaused == null) {
       wasPaused = playbackPaused;
       if (castPlaybackActive) {
+        if (castBusy) return;
         pauseCast().catch((error) => {
           toast.error("Cast", {
             description: error?.message || "Failed to pause cast playback",
@@ -904,6 +905,10 @@
   }
   async function handleMouseUp() {
     if (castPlaybackActive) {
+      if (!castControlsReady()) {
+        wasPaused = null;
+        return;
+      }
       try {
         const seekTarget = clampPlaybackTime(targetTime);
         targetTime = seekTarget;
@@ -1082,6 +1087,7 @@
   async function playPause() {
     if (hidden) return;
     if (castPlaybackActive) {
+      if (!castControlsReady()) return;
       try {
         if (playbackPaused) await playCast();
         else await pauseCast();
@@ -1219,6 +1225,7 @@
     }
     targetTime = currentTime;
     if (castPlaybackActive) {
+      if (!castControlsReady()) return;
       seekCast(targetTime).catch((error) => {
         toast.error("Cast", { description: error?.message || "Failed to skip on cast playback" });
       });
@@ -1230,6 +1237,7 @@
     currentTime = playbackCurrentTime + time;
     targetTime = currentTime;
     if (castPlaybackActive) {
+      if (!castControlsReady()) return;
       seekCast(Math.max(0, Math.min(playbackDuration || targetTime, targetTime))).catch((error) => {
         toast.error("Cast", { description: error?.message || "Failed to seek cast playback" });
       });
@@ -1247,8 +1255,11 @@
     if (hls && hlsAudioTracks?.length) {
       const idx = Number(id);
       if (Number.isFinite(idx) && idx >= 0 && idx < hlsAudioTracks.length) {
+        if (castPlaybackActive && !castControlsReady()) return;
+        const changed = idx !== hlsAudioTrackIndex;
         hls.audioTrack = idx;
         hlsAudioTrackIndex = idx;
+        if (changed && castPlaybackActive) switchCastAudioTrack();
       }
       return;
     }
@@ -1319,6 +1330,42 @@
     };
   }
 
+  async function loadCurrentOnCast(startTime) {
+    const url = current?.url;
+    const title = media?.title || media?.parseObject?.anime_title || media?.media?.title?.romaji || current?.name || null;
+    const thumbnail = media?.thumbnail || media?.media?.coverImage?.extraLarge || null;
+    await castMedia(url, getCastContentType(url, current?.name), {
+      title,
+      thumbnail,
+      startTime: startTime > 0 ? startTime : undefined,
+      selectedAudioTrack: getSelectedCastAudioTrack(),
+      selectedSubtitle: getSelectedCastSubtitle(),
+    });
+  }
+
+  // Cast controls need loaded media on the device; ignore them while it loads.
+  function castControlsReady() {
+    if (!castBusy) return true;
+    toast("Cast", { description: "Still loading on the Cast device..." });
+    return false;
+  }
+
+  // Reload the Cast media at the current position with the newly selected audio track.
+  async function switchCastAudioTrack() {
+    if (!castPlaybackActive || !current?.url) return;
+    const resumeTime = playbackCurrentTime;
+    const keepPaused = playbackPaused;
+    castBusy = true;
+    try {
+      await loadCurrentOnCast(resumeTime);
+      if (keepPaused) await pauseCast();
+    } catch (error) {
+      toast.error("Cast", { description: error?.message || "Failed to switch audio on the Cast device" });
+    } finally {
+      castBusy = false;
+    }
+  }
+
   async function startCast(receiverId = null) {
     const url = current?.url;
     if (!url) return;
@@ -1331,19 +1378,7 @@
     try {
       await requestCastSession(receiverId);
       sessionRequested = true;
-      const title = media?.title || media?.parseObject?.anime_title || media?.media?.title?.romaji || current?.name || null;
-      const thumbnail = media?.thumbnail || media?.media?.coverImage?.extraLarge || null;
-      const contentType = getCastContentType(url, current?.name);
-      const startTime = (video?.currentTime > 0) ? video.currentTime : undefined;
-      const selectedAudioTrack = getSelectedCastAudioTrack();
-      const selectedSubtitle = getSelectedCastSubtitle();
-      await castMedia(url, contentType, {
-        title,
-        thumbnail,
-        startTime,
-        selectedAudioTrack,
-        selectedSubtitle,
-      });
+      await loadCurrentOnCast(video?.currentTime);
       requestVideoPause();
       toast.success("Casting", { description: `Streaming to ${$castState.session?.deviceName || "Cast device"}` });
     } catch (e) {

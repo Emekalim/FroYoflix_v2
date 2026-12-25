@@ -13,6 +13,14 @@ This document specifically tracks technical issues that only manifest in the **P
 
 **IN PROGRESS** — The source fix is ready for the next desktop release. The Cast media server now grants access only to the connected receiver and closes its listener when the session ends. The local transcoder stays on localhost. See `electron/src/main/cast/media-server.js:71` and `electron/src/main/transcoder.js:565`.
 
+## Cast connects but never plays on Windows (desktop v1.3.0)
+
+**IN PROGRESS** — Fix is on `fix/cast-reuse-transcode-qsv`. Reported on a Windows laptop with Intel Iris Plus graphics: the Cast device connects, nothing plays, and pressing Play shows `No active Cast media session.`
+
+- **Root cause:** without an NVIDIA GPU, Windows fell back to `libx264` with software decoding. Cast also started a second transcode from 0:00, because its cache key included the audio track index (`-audio:0`) while local playback's key did not. `prepareCastHls` returned after one segment, so the receiver got a stream that grew more slowly than real time. `player.load()` never answered, and the player had already switched to Cast mode, so Play reached `ensureMediaSession()` with no media loaded.
+- **Ruled out:** network address selection (Wi-Fi `10.20.200.x` is picked correctly, same subnet as the receiver), Windows Firewall (off), and the 10-bit `-pix_fmt yuv420p` fix (shared by all platforms).
+- **Fix:** reuse the local transcode for Cast, wait for the start position plus ~18 s, add Quick Sync/AMF encoders, add a 45 s load timeout (`electron/src/main/cast/service.js`), and ignore Cast controls while loading (`common/routes/player/PlayerPage.svelte`).
+
 ## 🔴 Critical Blockers (Prevent App Launch)
 
 ### 1. `Cannot find module 'fluent-ffmpeg'`

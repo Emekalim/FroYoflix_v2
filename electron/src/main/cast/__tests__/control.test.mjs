@@ -229,3 +229,16 @@ test('loadMedia ignores load status without mediaSessionId', async () => {
   await service.loadMedia({ url: 'http://example.com/video.mp4', title: 'Episode 1' })
   assert.equal(service.player.media.currentSession, null)
 })
+
+test('loadMedia fails with a clear error when the receiver never answers the load', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const { service } = createService({ onLoad: () => {} })
+
+  const loading = service.loadMedia({ url: 'http://example.com/video.mp4', title: 'Episode 1' })
+  // Let prepareMedia resolve and player.load start before the timeout fires.
+  for (let i = 0; i < 5; i += 1) await Promise.resolve()
+  t.mock.timers.tick(45000)
+
+  await assert.rejects(loading, /did not start playing the video/)
+  assert.equal(service.pendingMediaLoad, null)
+})

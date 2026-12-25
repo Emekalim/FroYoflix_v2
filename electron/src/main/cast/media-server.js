@@ -70,7 +70,7 @@ async function serveTorrent(req, res, torrentUrl, signal) {
   else res.end()
 }
 
-export async function startCastMediaServer({ host, receiverAddress, media, subtitlePath, signal }) {
+export async function startCastMediaServer({ host, receiverAddress, media, subtitlePath, signal, onRequest }) {
   if (!media && !subtitlePath) return {}
   if (!isIPv4(host) || !isIPv4(receiverAddress)) throw new Error('Cast requires a reachable local IPv4 address')
   signal.throwIfAborted()
@@ -80,15 +80,35 @@ export async function startCastMediaServer({ host, receiverAddress, media, subti
   const mediaName = media?.hlsDirectory ? 'playlist.m3u8' : `media${extname(media?.filePath || '').toLowerCase()}`
   const server = createServer(async (req, res) => {
     const name = req.url?.startsWith(prefix) ? req.url.slice(prefix.length) : null
-    if (req.socket.remoteAddress !== receiverAddress || !name || !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+    const report = (reason = null) => onRequest?.({
+      from: req.socket.remoteAddress,
+      method: req.method,
+      path: name ?? '(outside this load)',
+      range: req.headers.range || null,
+      status: res.statusCode,
+      reason
+    })
+    if (req.socket.remoteAddress !== receiverAddress) {
       res.writeHead(404).end()
+      report(`rejected: expected requests from ${receiverAddress}`)
       return
     }
+    if (!name || !['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      res.writeHead(404).end()
+      report('rejected: unknown path or method')
+      return
+    }
+    res.once('close', () => report(res.writableFinished ? null : 'connection closed before the response finished'))
 
     const torrentUrl = name === mediaName ? media?.torrentUrl : null
     let filePath
     if (name === 'subtitles.vtt') filePath = subtitlePath
-    else if (media?.hlsDirectory && (name === mediaName || /^segment_\d+\.ts$/.test(name))) {
+    else if (media?.hlsDirectory && /^segment_\d+\.ts$/.test(name) && media.resolveSegment) {
+      filePath = await media.resolveSegment(name, signal).catch((error) => {
+        console.warn('[Cast] Failed to prepare segment with the selected audio track:', error)
+        return null
+      })
+    } else if (media?.hlsDirectory && (name === mediaName || /^segment_\d+\.ts$/.test(name))) {
       filePath = join(media.hlsDirectory, name)
     } else if (name === mediaName) filePath = media?.filePath
 
