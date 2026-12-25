@@ -21,7 +21,7 @@ This document tracks technical hurdles, their root causes, and implemented solut
 
 ### Electron packaging mirror returned 404
 
-**RESOLVED** — The package mirror returned 404 for Electron 39.2.7 artifacts. `electron/package.json:27` keeps the pinned version, and electron-builder downloads its binaries from the official Electron releases.
+**RESOLVED** — The package mirror returned 404 for Electron 39.2.7 artifacts. `electron/package.json:24` keeps the pinned version, and electron-builder downloads its binaries from the official Electron releases.
 
 ### Last Watched Reused the Active Now Playing Toggle
 > **Status**: **RESOLVED**
