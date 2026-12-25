@@ -25,7 +25,7 @@
   import {
     MoveLeft,
     MoveRight,
-    Download,
+    Activity,
     CloudDownload,
     Clapperboard,
     Heart,
@@ -197,12 +197,12 @@
     <SidebarLink
       click={() => page.navigateTo(page.TORRENT_MANAGER)}
       _page={page.TORRENT_MANAGER}
-      icon="download"
-      text="Torrents"
+      icon="activity"
+      text="Jobs"
       css="d-sm-h-none"
       let:active
     >
-      <Download
+      <Activity
         size={btnSize}
         class="flex-shrink-0 p-5 m-5 rounded"
         strokeWidth="2.5"
