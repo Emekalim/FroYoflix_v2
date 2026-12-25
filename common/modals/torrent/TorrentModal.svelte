@@ -45,6 +45,7 @@
   bind:showModal={$modal[modal.TORRENT_MENU]}
   {close}
   id={modal.TORRENT_MENU}
+  ariaLabel="Release Results"
 >
   <TorrentResults search={modal.value[modal.TORRENT_MENU].data} {close} />
 </SoftModal>

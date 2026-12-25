@@ -51,7 +51,7 @@
                 file.media.episode = isValidNumber(number) ? number : null
                 episode = getEpisode()
             }
-            if (file.media?.episodeRange ? `${currentEpisodeRange.first}~${currentEpisodeRange.last}` !== episode : currentEpisode !== episode) {
+            if (file.media?.episodeRange ? `${currentEpisodeRange?.first}~${currentEpisodeRange?.last}` !== episode : currentEpisode !== episode) {
                 file.locked = true
                 setHash(file.infoHash, {
                     fileHash: file.fileHash,
@@ -88,34 +88,35 @@
 
 <div class='file-item shadow-lg position-relative d-flex align-items-center mx-20 my-5 p-5 scale {$$restProps.class}' class:pointer={!playing} role='button' tabindex='0' title={file?.name} use:blurExit={ () => { if (prompt) setTimeout(() => { prompt = false }) }} use:hoverExit={() => { if (prompt) setTimeout(() => { prompt = false }) }} use:click={() => { if (!behind || prompt || (!playing && !file?.media?.media)) { prompt = false; if (!playing) { modal.close(modal.FILE_MANAGER); playFile(file) } } else if (!playing) { prompt = true } } } class:not-reactive={!$reactive || playing} class:behind={(behind && !notWatching)} class:current={!behind && !notWatching && !repeating} class:repeating={!behind && !notWatching && repeating} class:not-watching={notWatching} class:completed={completed}>
     <div class='position-absolute top-0 left-0 w-full h-full'>
-        <img src={file?.media?.media?.bannerImage || ''} alt='bannerImage' class='hero-img img-cover w-full h-full' />
+        <img src={file?.media?.media?.bannerImage || ''} alt='' class='hero-img img-cover w-full h-full' />
         <div class='position-absolute rounded-5 opacity-transition-hack' style='background: var(--notification-card-gradient)' />
     </div>
     <div class='rounded-5 d-flex justify-content-center align-items-center overflow-hidden mr-10 z-10 file-icon-container'>
-        <img src={file?.media?.media?.coverImage?.medium || file?.media?.media?.coverImage?.extraLarge || './404_cover.png'} alt='icon' class='file-icon rounded-5 w-auto' />
+        <img src={file?.media?.media?.coverImage?.medium || file?.media?.media?.coverImage?.extraLarge || './404_cover.png'} alt={file?.media?.media ? anilistClient.title(file?.media.media) : 'Cover art'} class='file-icon rounded-5 w-auto' />
     </div>
     <div class='file-content z-10 w-full'>
         <div class='d-flex'>
             <p class='file-title overflow-hidden font-weight-bold my-0 mt-10 mr-10 font-scale-18 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}'>{#if file?.media?.media}{anilistClient.title(file?.media.media)}{:else}{file?.media?.parseObject?.anime_title || file?.name || 'UNK'}{/if}</p>
-            <button type='button' tabindex='-1' class='position-absolute f-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 {file?.locked || file?.media?.locked || !episode?.length ? `w-50` : `w-90`}' use:click={() => {}}/>
-            <button type='button' class='ml-auto verify-btn btn btn-square d-none align-items-center justify-content-center mr-5 px-5 z-1' class:d-flex={!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1))} title='Confirm this series as being correct' use:click={() => { prompt = false; verifySeries() } }><SquareCheckBig color='var(--tertiary-color)' size='1.7rem' strokeWidth='3'/></button>
-            <button type='button' class='ml-auto edit-btn btn btn-square d-flex align-items-center justify-content-center px-5 z-1' class:ml-auto={!(!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1)))} title='Opens a prompt to select the correct series' use:click={() => { prompt = false; fileEdit(file, files, file?.media?.media ? anilistClient.title(file?.media.media) : file?.media?.parseObject?.anime_title || '') } }><SquarePen size='1.7rem' strokeWidth='3'/></button>
+            <div aria-hidden='true' class='position-absolute f-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 {file?.locked || file?.media?.locked || !episode?.length ? `w-50` : `w-90`}' on:click|stopPropagation />
+            <button type='button' class='ml-auto verify-btn btn btn-square d-none align-items-center justify-content-center mr-5 px-5 z-1' class:d-flex={!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1))} title='Confirm this series as being correct' aria-label='Confirm series match' use:click={() => { prompt = false; verifySeries() } }><SquareCheckBig color='var(--tertiary-color)' size='1.7rem' strokeWidth='3'/></button>
+            <button type='button' class='ml-auto edit-btn btn btn-square d-flex align-items-center justify-content-center px-5 z-1' class:ml-auto={!(!(file?.locked || file?.media?.locked || (!episode && file?.media?.media?.episodes > 1)) || (failed && (episode || file?.media?.media?.episodes <= 1)))} title='Opens a prompt to select the correct series' aria-label='Change series match' use:click={() => { prompt = false; fileEdit(file, files, file?.media?.media ? anilistClient.title(file?.media.media) : file?.media?.parseObject?.anime_title || '') } }><SquarePen size='1.7rem' strokeWidth='3'/></button>
         </div>
         <p class='font-scale-12 my-5 mr-40 text-muted text-break-word overflow-hidden line-2'>{file?.name || 'UNK'}</p>
         <div class='d-flex align-items-center mt-5'>
             {#if playing}<span class='badge text-dark bg-duodenary' title='The current file'>Now Playing</span>{/if}
             {#if file?.locked || file?.media?.locked}<span class='badge text-dark bg-success' class:ml-5={playing} title='This series was manually set by the user'>Locked</span>{/if}
-            {#if failed}<span class='badge text-dark bg-danger-dim ml-auto h-27 mr-5 d-flex align-items-center justify-content-center' title='Failed to resolve the playing media based on the file name.'>Failed</span>{/if}
+            {#if failed}<span class='badge text-white bg-danger-dim ml-auto h-27 mr-5 d-flex align-items-center justify-content-center' title='Failed to resolve the playing media based on the file name.'>Failed</span>{/if}
             {#if file?.media?.media?.format === 'MOVIE' && (file?.media?.media?.episodes ?? 0) <= 1}
                 <span class='badge text-dark bg-undenary h-27 mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed}>Movie</span>
             {:else if episode || episode === 0 || file?.media?.media?.episodes > 1 || (!file?.media?.media && failed)}
                 <span class='badge text-dark bg-undenary mr-5 d-flex align-items-center justify-content-center' class:ml-auto={!failed} title={`Episode ${episode}`}>
                     <span class='mr-5'>Episode</span>
-                    <button type='button' tabindex='-1' class='position-absolute f-safe-area bottom-0 right-0 h-40 bg-transparent border-0 shadow-none not-reactive z-1' style='margin-bottom: -.5rem; margin-right: -1rem; width: calc(5.5rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .7}rem) !important' use:click={() => {}}/>
+                    <div aria-hidden='true' class='position-absolute f-safe-area bottom-0 right-0 h-40 bg-transparent border-0 shadow-none not-reactive z-1' style='margin-bottom: -.5rem; margin-right: -1rem; width: calc(5.5rem + {((episode || isValidNumber(episode)) && String(episode).length <= 10 ? String(episode).length : 2) * .7}rem) !important' on:click|stopPropagation />
                     <input
                         type='text'
                         inputmode='text'
                         pattern='[0-9 ~\-]*'
+                        aria-label='Episode number'
                         bind:value={episode}
                         use:click|stopPropagation
                         on:blur={(event) => {
@@ -148,10 +149,15 @@
                 Your Current Progress Is At <b>Episode {$mediaCache[file?.media?.media?.id]?.mediaListEntry?.progress}</b>
             {/if}
         </p>
-        <button type='button' class='cnt-button btn btn-lg btn-secondary w-230 h-33 text-dark font-scale-16 font-weight-bold shadow-none border-0 d-flex align-items-center mt-10 mb-auto' use:click={() => { prompt = false; modal.close(modal.FILE_MANAGER); playFile(file) } }>
-            <Play class='mr-10' fill='currentColor' size='1.4rem' />
-            Continue Anyway?
-        </button>
+        <div class='d-flex gap-10 mt-10 mb-auto'>
+            <button type='button' class='cnt-button btn btn-lg btn-secondary h-33 text-dark font-scale-16 font-weight-bold shadow-none border-0 d-flex align-items-center' use:click={() => { prompt = false; modal.close(modal.FILE_MANAGER); playFile(file) } }>
+                <Play class='mr-10' fill='currentColor' size='1.4rem' />
+                Continue Anyway?
+            </button>
+            <button type='button' class='btn btn-lg bg-dark h-33 text-white font-scale-16 font-weight-bold border-0' use:click={() => { prompt = false }}>
+                Cancel
+            </button>
+        </div>
     </div>
 </div>
 

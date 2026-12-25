@@ -3,21 +3,14 @@
   import { TABS } from '@/components/tabs/Tabs.svelte'
 
   const panel = {}
-  const { registerPanel, selectedPanel } = getContext(TABS)
+  const { registerPanel, selectedPanel, getTabIdForPanel, registryVersion } = getContext(TABS)
 
   registerPanel(panel)
+  $: tabId = ($registryVersion, getTabIdForPanel(panel))
 </script>
 
 {#if $selectedPanel === panel}
-  <slot />
+  <div role='tabpanel' id={panel.id} aria-labelledby={tabId} class='h-full w-full'>
+    <slot />
+  </div>
 {/if}
-
-<style>
-  slot {
-    margin-bottom: 10px;
-    padding: 40px;
-    border: 1px solid hsla(var(--white-color-hsl), 0.89);
-    border-radius: 0 0 .5rem .5rem;
-    border-top: 0;
-  }
-</style>
