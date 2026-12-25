@@ -18,7 +18,7 @@
   import MediaResolver from "@/modules/resolver/MediaResolver.js";
   import { getMediaMaxEp } from "@/modules/anime/anime.js";
   import { writable } from "simple-store-svelte";
-  import { createEventDispatcher, tick } from "svelte";
+  import { createEventDispatcher, onDestroy, tick } from "svelte";
   import Subtitles from "@/modules/subtitles.js";
   import {
     toTS,
@@ -175,6 +175,8 @@
   const toggleImmerse = immerseController.toggle;
   let buffering = false;
   let bufferTimeout = null;
+  let repairingMessage = "";
+  let statsTimeout = null;
   let subHeaders = null;
   let pip = false;
   let isFullscreen = false;
@@ -445,6 +447,7 @@
       console.log("[PlayerPage] Skipping hidden file:", file.name);
       return;
     }
+    repairingMessage = "";
     paused = true;
     canPlay = false;
     startupBufferPending = false;
@@ -577,6 +580,9 @@
                 hls.stopLoad();
                 hls.destroy();
                 hls = null;
+                buffering = false;
+                repairingMessage =
+                  "This video is currently being repaired. Check the Jobs dashboard for progress.";
                 toast.info("Video is currently being repaired", {
                   description: "Check the Jobs dashboard for progress",
                 });
@@ -1719,11 +1725,13 @@
   let stats = null;
   let requestCallback = null;
   function toggleStats() {
+    clearTimeout(statsTimeout);
+    statsTimeout = null;
     if (requestCallback) {
       stats = null;
-      video.cancelVideoFrameCallback(requestCallback);
+      video?.cancelVideoFrameCallback?.(requestCallback);
       requestCallback = null;
-    } else {
+    } else if (video) {
       requestCallback = video.requestVideoFrameCallback((a, b) => {
         stats = {};
         handleStats(a, b, b);
@@ -1747,11 +1755,15 @@
         buffer: getBufferHealth(metadata.mediaTime) + " s",
         speed: video.playbackRate || 1,
       };
-      setTimeout(
-        () =>
-          video.requestVideoFrameCallback((n, m) =>
-            handleStats(n, m, metadata),
-          ),
+      clearTimeout(statsTimeout);
+      statsTimeout = setTimeout(
+        () => {
+          if (stats && video) {
+            requestCallback = video.requestVideoFrameCallback((n, m) =>
+              handleStats(n, m, metadata),
+            );
+          }
+        },
         200,
       );
     }
@@ -2064,9 +2076,49 @@
 
   const showOptions = writable(false);
   function toggleDropdown({ target }) {
-    target.classList.toggle("active");
-    target.closest(".dropdown").classList.toggle("show");
+    const dropdown = target?.closest?.(".dropdown");
+    if (!dropdown) return;
+    target.classList?.toggle("active");
+    dropdown.classList.toggle("show");
   }
+
+  function closeOpenDropdowns() {
+    showOptions.set(false);
+    container?.querySelectorAll(".dropdown.show").forEach((el) => {
+      el.classList.remove("show");
+      el.querySelectorAll(".active").forEach((activeEl) =>
+        activeEl.classList.remove("active"),
+      );
+    });
+  }
+
+  function handlePlayerEscape(event) {
+    if (event.key !== "Escape") return;
+    if ($page !== page.PLAYER || miniplayer || modal?.length) return;
+    const hasOpenDropdown = !!container?.querySelector(".dropdown.show");
+    if (!showKeybinds && !stats && !$showOptions && !hasOpenDropdown) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (showKeybinds) showKeybinds = false;
+    else if (hasOpenDropdown || $showOptions) closeOpenDropdowns();
+    else if (stats) toggleStats();
+  }
+
+  function handleOutsideClick(event) {
+    if (!$showOptions && !container?.querySelector(".dropdown.show")) return;
+    if (event.target?.closest?.(".dropdown")) return;
+    closeOpenDropdowns();
+  }
+
+  document.addEventListener("keydown", handlePlayerEscape);
+  document.addEventListener("click", handleOutsideClick);
+  onDestroy(() => {
+    document.removeEventListener("keydown", handlePlayerEscape);
+    document.removeEventListener("click", handleOutsideClick);
+    clearTimeout(bufferTimeout);
+    clearTimeout(statsTimeout);
+    if (requestCallback) video?.cancelVideoFrameCallback?.(requestCallback);
+  });
 
   let completed = false;
   function checkCompletion() {
@@ -2240,8 +2292,18 @@
       class="position-absolute bg-tp w-full h-full z-50 font-size-12 p-20 d-flex align-items-center justify-content-center pointer"
       on:pointerup|self={() => (showKeybinds = false)}
       tabindex="-1"
-      role="button"
+      role="dialog"
+      aria-label="Keyboard shortcuts"
     >
+      <button
+        class="close btn btn-square m-15"
+        type="button"
+        aria-label="Close keyboard shortcuts"
+        title="Close keyboard shortcuts [Esc]"
+        use:click={() => (showKeybinds = false)}
+      >
+        <X size="1.8rem" strokeWidth="3" aria-hidden="true" />
+      </button>
       <Keybinds let:prop={item} autosave={true} clickable={true}>
         {#if item?.type}
           <div
@@ -2318,7 +2380,12 @@
     }}><track kind="captions" src="" srclang="en" label="English" /></video
   >
   {#if $playerStartup.active && !miniplayer}
-    <div class="position-absolute startupOverlay z-60 d-flex flex-column align-items-center justify-content-center text-center px-20">
+    <div
+      class="position-absolute startupOverlay z-60 d-flex flex-column align-items-center justify-content-center text-center px-20"
+      role="status"
+      aria-live="polite"
+      aria-label="Loading playback"
+    >
       <div
         class="startupRing d-flex align-items-center justify-content-center"
         style={`--startup-progress: ${$playerStartup.progress || 0}%`}
@@ -2337,16 +2404,94 @@
       {/if}
     </div>
   {/if}
+  {#if repairingMessage && !miniplayer}
+    <div
+      class="position-absolute statusBanner z-60 d-flex flex-column align-items-center justify-content-center text-center px-20"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="statusBannerCard bg-dark-light rounded p-20">
+        <div class="font-weight-bold font-size-18 text-white mb-5">
+          Repair in Progress
+        </div>
+        <div class="font-size-14 text-muted mb-15">{repairingMessage}</div>
+        <div class="d-flex justify-content-center flex-wrap" style="gap: 1rem;">
+          <button
+            class="btn btn-primary"
+            type="button"
+            use:click={() => {
+              repairingMessage = "";
+              page.navigateTo(page.TORRENT_MANAGER);
+            }}
+          >
+            Open Jobs
+          </button>
+          <button
+            class="btn btn-secondary"
+            type="button"
+            use:click={() => (repairingMessage = "")}
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+    </div>
+  {:else if !current && !src && !$playerStartup.active && !miniplayer}
+    <div
+      class="position-absolute statusBanner z-30 d-flex flex-column align-items-center justify-content-center text-center px-20"
+      role="status"
+    >
+      <div class="statusBannerCard bg-dark-light rounded p-20">
+        <div class="font-weight-bold font-size-18 text-white mb-5">
+          No media loaded
+        </div>
+        <div class="font-size-14 text-muted mb-15">
+          Select something from your library or home screen to start playing.
+        </div>
+        <button
+          class="btn btn-primary"
+          type="button"
+          use:click={() => page.navigateTo(page.HOME)}
+        >
+          Go Home
+        </button>
+      </div>
+    </div>
+  {/if}
+  {#if castPlaybackActive && !miniplayer}
+    <div
+      class="castBanner position-absolute z-40 d-flex align-items-center bg-dark-light rounded px-15 py-10"
+      role="status"
+      aria-live="polite"
+    >
+      <Cast size="1.8rem" class="text-primary mr-10 flex-shrink-0" aria-hidden="true" />
+      <span class="font-size-14 text-white text-truncate mr-15">
+        Casting to {$castState.session?.deviceName || "Cast device"}
+      </span>
+      <button
+        class="btn btn-sm btn-secondary flex-shrink-0"
+        type="button"
+        disabled={castBusy}
+        use:click={toggleCast}
+      >
+        Stop
+      </button>
+    </div>
+  {/if}
   {#if stats && !miniplayer}
     <div
-      class="position-absolute top-0 bg-tp p-10 ml-20 mt-100 text-monospace rounded z-50"
+      class="position-absolute top-0 bg-tp p-10 ml-20 mt-100 text-monospace rounded z-50 stats-overlay"
+      role="region"
+      aria-label="Playback statistics"
     >
       <button
         class="close btn btn-square mt-5"
         type="button"
+        aria-label="Close stats"
+        title="Close stats"
         use:click={toggleStats}
       >
-        <X size="1.4rem" strokeWidth="3" />
+        <X size="1.4rem" strokeWidth="3" aria-hidden="true" />
       </button>
       <div>FPS: {stats.fps}</div>
       <div>Presented frames: {stats.presented}</div>
@@ -2356,7 +2501,7 @@
       <div>Resolution: {stats.resolution}</div>
       <div>Buffer health: {stats.buffer}</div>
       <div>Playback speed: x{stats.speed?.toFixed(1)}</div>
-      <div>Name: {current.name || ""}</div>
+      <div>Name: {current?.name || ""}</div>
       {#if playableFiles?.length > 1}
         <div class="mt-10">All files in this batch:</div>
         <div class="overflow-auto ml-10 mt-5" style="max-height: 200px;">
@@ -2424,6 +2569,8 @@
         <div
           class="position-absolute text-monospace rounded skipPrompt d-flex flex-column align-items-center text-center bg-dark-light p-20 z-50 mt-60"
           class:w-500={SUPPORTS.isAndroid}
+          role="alertdialog"
+          aria-label="Unrecognized media file"
         >
           <div class="skipFont">
             Failed to <b>identify</b> the media from the file name, would you like
@@ -2450,6 +2597,8 @@
         <div
           class="position-absolute text-monospace rounded skipPrompt d-flex flex-column align-items-center text-center bg-dark-light p-20 z-50 mt-60"
           class:w-500={SUPPORTS.isAndroid}
+          role="alertdialog"
+          aria-label={`Skip ${filler || recap} episode prompt`}
         >
           <div class="skipFont">
             This episode has been marked as a <b>{filler || recap}</b>, do you
@@ -2511,67 +2660,71 @@
     <!-- miniplayer buttons -->
     {#if miniplayer}
       <span
-        class="position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button miniplayer-action"
-        class:mr-40={!SUPPORTS.isAndroid}
-        class:mr-50={SUPPORTS.isAndroid}
-        title="Minimize"
-        data-name="playPause"
+        class="position-absolute rounded-10 top-0 m-10 btn-shadow button miniplayer-action miniplayer-minimize text-white"
+        title="Minimize miniplayer"
+        aria-label="Minimize miniplayer"
+        data-name="minimizeMiniplayer"
         use:click={() => playPage.set(!playPage.value)}
       >
-        <Minus size="1.9rem" strokeWidth="3" />
+        <Minus size="1.9rem" strokeWidth="3" aria-hidden="true" />
       </span>
       <span
-        class="position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button miniplayer-action"
-        title="Exit"
-        data-name="playPause"
+        class="position-absolute rounded-10 top-0 right-0 m-10 btn-shadow button miniplayer-action text-white"
+        title="Close player"
+        aria-label="Close player"
+        data-name="exitMiniplayer"
         use:click={() => {
           window.dispatchEvent(new CustomEvent("torrent-stop-playback"));
           if ($page === page.PLAYER) page.navigateTo(page.HOME);
         }}
       >
-        <X size="1.9rem" strokeWidth="3" />
+        <X size="1.9rem" strokeWidth="3" aria-hidden="true" />
       </span>
     {/if}
     <div
       class="d-flex align-items-center position-relative"
       class:mb-50={!miniplayer}
       style="width: 100%;"
-      title="Play/Pause"
     >
       {#if hasLast}
         <span
           class="icon ctrl position-absolute rounded-10 text-white"
           style="left: 15%"
-          title="Last"
-          data-name="playPause"
+          title="Previous episode [B]"
+          aria-label="Previous episode"
+          data-name="playLast"
           use:click={playLast}
         >
-          <SkipBack size="3rem" fill="currentColor" />
+          <SkipBack size="3rem" fill="currentColor" aria-hidden="true" />
         </span>
       {/if}
       <span
         class="icon ctrl position-absolute rounded-10 text-white"
         data-name="playPause"
+        title={playbackEnded ? "Replay" : playbackPaused ? "Play [Space]" : "Pause [Space]"}
+        aria-label={playbackEnded ? "Replay" : playbackPaused ? "Play" : "Pause"}
+        aria-pressed={!playbackPaused && !playbackEnded}
         style="left: 50%; margin-left: -3rem;"
         use:click={playPause}
       >
         {#if playbackEnded}
-          <RotateCw size="3rem" />
+          <RotateCw size="3rem" aria-hidden="true" />
         {:else if playbackPaused}
-          <Play size="3rem" fill="currentColor" />
+          <Play size="3rem" fill="currentColor" aria-hidden="true" />
         {:else}
-          <Pause size="3rem" fill="currentColor" />
+          <Pause size="3rem" fill="currentColor" aria-hidden="true" />
         {/if}
       </span>
       {#if hasNext}
         <span
           class="icon ctrl position-absolute rounded-10 text-white"
           style="right: 15%"
-          title="Next"
-          data-name="playPause"
+          title="Next episode [N]"
+          aria-label="Next episode"
+          data-name="playNext"
           use:click={playNext}
         >
-          <SkipForward size="3rem" fill="currentColor" />
+          <SkipForward size="3rem" fill="currentColor" aria-hidden="true" />
         </span>
       {/if}
     </div>
@@ -2584,14 +2737,19 @@
     <div
       class="position-absolute bufferingDisplay"
       class:bufferingPos={SUPPORTS.isAndroid && !miniplayer}
-      class:startupHidden={$playerStartup.active && !miniplayer}
+      class:startupHidden={($playerStartup.active || !!repairingMessage || (!current && !src)) && !miniplayer}
+      role="status"
+      aria-label="Buffering"
+      aria-hidden={!buffering || $playerStartup.active || !!repairingMessage || (!current && !src)}
     />
     {#if currentSkippable}
       <button
+        type="button"
         class="skip btn text-dark position-absolute bottom-0 right-0 mr-20 mb-5 font-weight-bold z-30 d-flex align-items-center justify-content-center"
+        aria-label={`Skip ${currentSkippable}`}
         use:click={skip}
       >
-        <FastForward size="1.8rem" fill="currentColor" /><span class="ml-5"
+        <FastForward size="1.8rem" fill="currentColor" aria-hidden="true" /><span class="ml-5"
           >Skip {currentSkippable}</span
         >
       </button>
@@ -2602,6 +2760,7 @@
       class="w-full d-flex align-items-center h-20 mb-5 seekbar"
       tabindex="-1"
       role="button"
+      aria-label="Seek bar"
       on:keydown={handleSeekbarKey}
     >
       <Seekbar
@@ -2625,47 +2784,53 @@
     <div class="d-flex">
       <span
         class="icon ctrl m-5 text-white"
-        title="Play/Pause [Space]"
+        title={playbackEnded ? "Replay" : playbackPaused ? "Play [Space]" : "Pause [Space]"}
+        aria-label={playbackEnded ? "Replay" : playbackPaused ? "Play" : "Pause"}
+        aria-pressed={!playbackPaused && !playbackEnded}
         data-name="playPause"
         use:click={playPause}
       >
         {#if playbackEnded}
-          <RotateCw size="2rem" />
+          <RotateCw size="2rem" aria-hidden="true" />
         {:else if playbackPaused}
-          <Play size="2rem" fill="currentColor" />
+          <Play size="2rem" fill="currentColor" aria-hidden="true" />
         {:else}
-          <Pause size="2rem" fill="currentColor" />
+          <Pause size="2rem" fill="currentColor" aria-hidden="true" />
         {/if}
       </span>
       {#if hasLast}
         <span
           class="icon ctrl m-5 d-btn text-white"
-          title="Last [B]"
+          title="Previous episode [B]"
+          aria-label="Previous episode"
           use:click={playLast}
         >
-          <SkipBack size="2rem" fill="currentColor" />
+          <SkipBack size="2rem" fill="currentColor" aria-hidden="true" />
         </span>
       {/if}
       {#if hasNext}
         <span
           class="icon ctrl m-5 d-btn text-white"
-          title="Next [N]"
+          title="Next episode [N]"
+          aria-label="Next episode"
           use:click={playNext}
         >
-          <SkipForward size="2rem" fill="currentColor" />
+          <SkipForward size="2rem" fill="currentColor" aria-hidden="true" />
         </span>
       {/if}
       <div class="d-flex w-auto volume">
         <span
           class="icon ctrl m-5 text-white"
-        title="Mute [M]"
+        title={playbackMuted ? "Unmute [M]" : "Mute [M]"}
+        aria-label={playbackMuted ? "Unmute" : "Mute"}
+        aria-pressed={playbackMuted}
         data-name="toggleMute"
         use:click={toggleMute}
       >
         {#if playbackMuted}
-          <VolumeX size="2rem" fill="currentColor" />
+          <VolumeX size="2rem" fill="currentColor" aria-hidden="true" />
         {:else}
-          <Volume2 size="2rem" fill="currentColor" />
+          <Volume2 size="2rem" fill="currentColor" aria-hidden="true" />
         {/if}
       </span>
         {#if castPlaybackActive || !$volumeBoosted}
@@ -2676,6 +2841,7 @@
             min="0"
             max="1"
             step="any"
+            aria-label={castPlaybackActive ? "Cast volume" : "Volume"}
             data-name="setVolume"
             value={playbackVolume}
             on:input={handleVolumeInput}
@@ -2689,6 +2855,7 @@
             min="0"
             max="3"
             step="any"
+            aria-label="Boosted volume"
             data-name="setVolume"
             bind:value={$gain}
             on:input={setGain}
@@ -2699,10 +2866,12 @@
             class="icon ctrl boost p-0 mt-15 d-flex align-items-center justify-content-center text-white"
             class:boost-color={$volumeBoosted}
             title="Increase Volume Limit [V]"
+            aria-label="Toggle volume limit boost"
+            aria-pressed={$volumeBoosted}
             data-name="toggleGain"
             use:click={toggleGain}
           >
-            <SlidersVertical size="1.4rem" fill="currentColor" />
+            <SlidersVertical size="1.4rem" fill="currentColor" aria-hidden="true" />
           </span>
         {/if}
       </div>
@@ -2731,8 +2900,11 @@
       >
         <span
           class="icon text-white ctrl d-flex align-items-center h-full"
-          title="More"
-          ><EllipsisVertical size="2.5rem" strokeWidth={2.5} /></span
+          title="More options"
+          aria-label="More options"
+          aria-haspopup="menu"
+          aria-expanded={$showOptions}
+          ><EllipsisVertical size="2.5rem" strokeWidth={2.5} aria-hidden="true" /></span
         >
         <div
           class="position-absolute hm-40 text-capitalize text-nowrap bg-dark rounded dr-arrow"
@@ -2870,17 +3042,20 @@
       <span
         class="icon text-white ctrl mr-5 d-flex align-items-center keybinds"
         title="Keybinds [`]"
+        aria-label="Keyboard shortcuts"
+        aria-pressed={showKeybinds}
         use:click={() => (showKeybinds = true)}
       >
-        <Keyboard size="2.5rem" strokeWidth={2.5} />
+        <Keyboard size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
       </span>
       {#if $playPage && media?.media}
         <span
           class="icon text-white ctrl mr-5 d-flex align-items-center"
           title="Now Playing [O]"
+          aria-label="Show now playing details"
           use:click={() => modal.toggle(modal.ANIME_DETAILS, media.media)}
         >
-          <Eye size="2.5rem" strokeWidth={2.5} />
+          <Eye size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
         </span>
       {/if}
       {#if (hlsAudioTracks?.length || 0) > 1 ||
@@ -2889,8 +3064,10 @@
           <span
             class="icon text-white ctrl mr-5 d-flex align-items-center h-full"
             title="Audio Tracks"
+            aria-label="Audio tracks"
+            aria-haspopup="menu"
           >
-            <ListMusic size="2.5rem" strokeWidth={2.5} />
+            <ListMusic size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
           </span>
           <div
             class="dropdown-menu dropdown-menu-right ctrl p-10 pb-0 mr-15 text-capitalize text-nowrap"
@@ -2948,8 +3125,10 @@
           <span
             class="icon text-white ctrl mr-5 d-flex align-items-center h-full"
             title="Video Tracks"
+            aria-label="Video tracks"
+            aria-haspopup="menu"
           >
-            <ListVideo size="2.5rem" strokeWidth={2.5} />
+            <ListVideo size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
           </span>
           <div
             class="dropdown-menu dropdown-menu-right ctrl p-10 pb-0 mr-15 text-capitalize text-nowrap"
@@ -2991,8 +3170,10 @@
           <span
             class="icon text-white ctrl mr-5 d-flex align-items-center h-full"
             title="Subtitles [C]"
+            aria-label="Subtitles"
+            aria-haspopup="menu"
           >
-            <Captions size="2.5rem" strokeWidth={2.5} />
+            <Captions size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
           </span>
           <div
             class="dropdown-menu dropdown-menu-right ctrl p-10 pb-5 mr-15 text-capitalize text-nowrap"
@@ -3075,7 +3256,9 @@
                   inputmode="numeric"
                   pattern="-?[0-9]*.?[0-9]*"
                   step="0.1"
-                  title="Subtitle Offset"
+                  title="Subtitle Offset (seconds)"
+                  aria-label="Subtitle offset in seconds"
+                  placeholder="0.0s"
                   bind:value={subDelay}
                   on:click|stopPropagation
                   class="form-control text-right form-control-sm not-reactive"
@@ -3090,18 +3273,22 @@
           <span
             class="icon text-primary ctrl mr-5 d-flex align-items-center"
             title="Stop casting to {$castState.session?.deviceName || 'device'} [D]"
+            aria-label="Stop casting to {$castState.session?.deviceName || 'device'}"
+            aria-pressed={true}
             data-name="toggleCast"
             use:click={toggleCast}
           >
-            <Cast size="2.5rem" fill="currentColor" strokeWidth={0} />
+            <Cast size="2.5rem" fill="currentColor" strokeWidth={0} aria-hidden="true" />
           </span>
         {:else if ($castState.receivers?.length ?? 0) > 0}
           <div class="dropdown dropup with-arrow" use:click={toggleDropdown}>
             <span
               class="icon text-white ctrl mr-5 d-flex align-items-center h-full"
               title="Cast Video [D]"
+              aria-label="Cast video"
+              aria-haspopup="menu"
             >
-              <Cast size="2.5rem" strokeWidth={2.5} />
+              <Cast size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
             </span>
             <div class="dropdown-menu dropdown-menu-right ctrl p-10 pb-0 mr-15 text-nowrap">
               <div class="overflow-y-auto overflow-x-hidden hm-400">
@@ -3122,8 +3309,10 @@
             <span
               class="icon text-muted ctrl mr-5 d-flex align-items-center h-full"
               title="No cast devices found"
+              aria-label="No cast devices found"
+              aria-haspopup="menu"
             >
-              <Cast size="2.5rem" strokeWidth={2.5} />
+              <Cast size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
             </span>
             <div class="dropdown-menu dropdown-menu-right ctrl p-10 mr-15 text-nowrap">
               <div class="text-muted">No devices found</div>
@@ -3134,27 +3323,31 @@
       {#if "pictureInPictureEnabled" in document}
         <span
           class="icon text-white ctrl mr-5 d-flex align-items-center"
-          title="Popout Window [P]"
+          title={pip ? "Exit Picture in Picture [P]" : "Popout Window [P]"}
+          aria-label={pip ? "Exit picture-in-picture" : "Enter picture-in-picture"}
+          aria-pressed={pip}
           data-name="togglePopout"
           use:click={togglePopout}
         >
           {#if pip}
-            <PictureInPicture size="2.5rem" strokeWidth={2.5} />
+            <PictureInPicture size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
           {:else}
-            <PictureInPicture2 size="2.5rem" strokeWidth={2.5} />
+            <PictureInPicture2 size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
           {/if}
         </span>
       {/if}
       <span
         class="icon text-white ctrl mr-5 d-flex align-items-center"
-        title="Fullscreen [F]"
+        title={isFullscreen ? "Exit Fullscreen [F]" : "Fullscreen [F]"}
+        aria-label={isFullscreen ? "Exit fullscreen" : "Enter fullscreen"}
+        aria-pressed={isFullscreen}
         data-name="toggleFullscreen"
         use:click={toggleFullscreen}
       >
         {#if isFullscreen}
-          <Minimize size="2.5rem" strokeWidth={2.5} />
+          <Minimize size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
         {:else}
-          <Maximize size="2.5rem" strokeWidth={2.5} />
+          <Maximize size="2.5rem" strokeWidth={2.5} aria-hidden="true" />
         {/if}
       </span>
     </div>
@@ -3272,7 +3465,32 @@
   }
   .skipPrompt {
     margin-top: 10rem;
+    max-width: min(50rem, calc(100vw - 3rem));
     font-family: Roboto, Arial, Helvetica, sans-serif;
+  }
+  .statusBanner {
+    inset: 0;
+    background: hsla(var(--black-color-hsl), 0.72);
+    backdrop-filter: blur(6px);
+  }
+  .statusBannerCard {
+    max-width: min(44rem, calc(100vw - 3rem));
+  }
+  .castBanner {
+    top: max(1.5rem, var(--safe-area-top, 0px));
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 3rem);
+    border: 1px solid hsla(var(--white-color-hsl), 0.14);
+    box-shadow: 0 6px 20px hsla(var(--black-color-hsl), 0.45);
+  }
+  .stats-overlay {
+    max-width: calc(100vw - 3rem);
+    overflow-x: auto;
+  }
+  .player :global(.dropdown-menu),
+  .dr-arrow {
+    max-width: calc(100vw - 2rem);
   }
   .skipFont {
     font-size: 1.8rem !important;
@@ -3508,9 +3726,6 @@
     );
     transition: 0.2s opacity ease 0s;
   }
-  .mr-50 {
-    margin-right: 5rem !important;
-  }
   .mb-50 {
     margin-bottom: 5rem !important;
   }
@@ -3586,11 +3801,27 @@
     opacity: 0;
     pointer-events: none;
     cursor: pointer;
-    transition: opacity 0.15s;
+    padding: 0.6rem;
+    min-width: 3.4rem;
+    min-height: 3.4rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: hsla(var(--black-color-hsl), 0.68);
+    transition: opacity 0.15s, background-color 0.15s;
   }
-  .miniplayer:hover .miniplayer-action {
+  .miniplayer-minimize {
+    right: 5rem;
+  }
+  .miniplayer:hover .miniplayer-action,
+  .miniplayer:focus-within .miniplayer-action,
+  .miniplayer-action:focus-visible {
     opacity: 1;
     pointer-events: auto;
+  }
+  .miniplayer-action:hover,
+  .miniplayer-action:focus-visible {
+    background: hsla(var(--black-color-hsl), 0.9);
   }
   .miniplayer .mobile-focus-target:focus-visible {
     background: hsla(209, 100%, 55%, 0.3);
@@ -3618,6 +3849,16 @@
   }
 
   @media (pointer: none), (pointer: coarse) {
+    .bottom .icon {
+      min-width: 44px;
+      min-height: 44px;
+      align-items: center;
+      justify-content: center;
+    }
+    .miniplayer .miniplayer-action {
+      opacity: 1;
+      pointer-events: auto;
+    }
     .bottom .ctrl[data-name="playPause"],
     .bottom .volume,
     .bottom .keybinds {

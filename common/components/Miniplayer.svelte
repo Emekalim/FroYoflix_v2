@@ -55,7 +55,7 @@
       padding = '0rem'
       position = ''
       const bounds = container.getBoundingClientRect()
-      const relativeBounds = container.offsetParent.getBoundingClientRect() ?? { left: 0, top: 0 }
+      const relativeBounds = container.offsetParent?.getBoundingClientRect() ?? { left: 0, top: 0 }
       const { pointerId, offsetX, offsetY, target } = event
       initial.x = offsetX + relativeBounds.left
       initial.y = bounds.height - (target.clientHeight - offsetY) + relativeBounds.top
@@ -105,6 +105,9 @@
     node.addEventListener('touchend', dragEnd, { passive: false })
     return {
       destroy() {
+        clearTimeout(timeout)
+        document.body.removeEventListener('touchmove', handleDrag)
+        document.body.removeEventListener('pointermove', handleDrag)
         node.removeEventListener('pointerdown', dragStart)
         node.removeEventListener('pointerup', dragEnd)
         node.removeEventListener('touchend', dragEnd)
@@ -141,10 +144,31 @@
     node.addEventListener('touchend', resizeEnd, { passive: false })
     return {
       destroy() {
+        document.body.removeEventListener('pointermove', handleResize)
         node.removeEventListener('pointerdown', resizeStart)
         node.removeEventListener('pointerup', resizeEnd)
         node.removeEventListener('touchend', resizeEnd)
       }
+    }
+  }
+
+  const CORNERS = ['bottom right', 'bottom left', 'top left', 'top right']
+  function handleDragKeydown(event) {
+    if (!active) return
+    const key = event.key
+    if (key === 'Enter' || key === ' ') {
+      event.preventDefault()
+      event.stopPropagation()
+      const idx = CORNERS.indexOf(position.trim())
+      position = CORNERS[(idx + 1) % CORNERS.length]
+      return
+    }
+    if (key === 'ArrowUp' || key === 'ArrowDown' || key === 'ArrowLeft' || key === 'ArrowRight') {
+      event.preventDefault()
+      event.stopPropagation()
+      const isTop = key === 'ArrowUp' ? true : key === 'ArrowDown' ? false : /top/i.test(position)
+      const isLeft = key === 'ArrowLeft' ? true : key === 'ArrowRight' ? false : /left/i.test(position)
+      position = `${isTop ? 'top' : 'bottom'} ${isLeft ? 'left' : 'right'}`
     }
   }
 
@@ -210,10 +234,10 @@
 
 <div class='miniplayer-container {active && (position.match(/top/i) || draggingPos.match(/top/i)) ? $page === page.SETTINGS && (!$modal || !modal.length) ? `mt-100 mt-lg-20` : `mt-20` : ``} {active && (position.match(/left/i) || draggingPos.match(/left/i)) && $page === page.SETTINGS && (!$modal || !modal.length) ? `ml-lg-280` : ``} {position} {$$restProps.class}' class:active class:animate={!dragging} class:custompos={!position}
      style:--left={left} style:--top={top} style:--height={height} style:--width={width} style:--padding={padding} style:--maxwidth={maxWidth} style:--minwidth={minWidth}
-     role='group' bind:this={container} on:dragstart|preventDefault|self>
-  <div class='resize resize-{position ? (position.match(/top/i) ? `b` : `t`) + (position.match(/left/i) ? `r` : `l`) : `tl`}' class:d-none={!resize || !active} use:resizable />
+     role='group' aria-label={active ? 'Miniplayer' : undefined} bind:this={container} on:dragstart|preventDefault|self>
+  <div class='resize resize-{position ? (position.match(/top/i) ? `b` : `t`) + (position.match(/left/i) ? `r` : `l`) : `tl`}' class:d-none={!resize || !active} aria-hidden='true' use:resizable />
   <slot />
-  <div class='miniplayer-footer touch-none' class:dragging use:draggable tabindex='-1'>::::</div>
+  <div class='miniplayer-footer touch-none' class:dragging use:draggable role='button' tabindex={active ? 0 : -1} aria-label='Move miniplayer corner' title='Drag to move miniplayer (or use Enter / Arrow keys)' on:keydown={handleDragKeydown}><span aria-hidden='true'>::::</span></div>
   <div class='h-20 w-full position-absolute'/>
 </div>
 
@@ -250,7 +274,8 @@
   }
   .active {
     position: absolute;
-    width: clamp(var(--minwidth), var(--width), var(--maxwidth)) !important
+    width: clamp(var(--minwidth), var(--width), var(--maxwidth)) !important;
+    max-width: calc(100% - var(--padding) * 2) !important;
   }
   .active.custompos {
     top: clamp(var(--padding), var(--top), 100% - var(--height) - var(--padding)) !important;
@@ -258,16 +283,16 @@
     height: var(--height) !important;
   }
   .active.top {
-    top: var(--padding) !important
+    top: max(var(--padding), var(--safe-area-top, 0px), env(safe-area-inset-top, 0px)) !important
   }
   .active.bottom {
-    bottom: var(--padding) !important
+    bottom: max(var(--padding), env(safe-area-inset-bottom, 0px)) !important
   }
   .active.left {
-    left: var(--padding) !important
+    left: max(var(--padding), var(--safe-area-left, 0px), env(safe-area-inset-left, 0px)) !important
   }
   .active.right {
-    right: var(--padding) !important
+    right: max(var(--padding), env(safe-area-inset-right, 0px)) !important
   }
   .animate {
     transition-duration: 0.5s;
@@ -280,8 +305,20 @@
     cursor: grab;
     font-weight: 600;
     user-select: none;
-    padding-bottom: .2rem;
+    padding: .3rem 0 .35rem;
+    min-height: 2.6rem;
     text-align: center;
+    color: var(--white-color-dim, rgba(255, 255, 255, 0.65));
+    transition: color 0.15s ease, background-color 0.15s ease;
+  }
+  .miniplayer-footer:hover,
+  .miniplayer-footer:focus-visible {
+    color: var(--white-color, #fff);
+    background-color: hsla(var(--white-color-hsl), 0.08);
+    outline: none;
+  }
+  .miniplayer-footer:focus-visible {
+    box-shadow: inset 0 0 0 2px var(--accent-color);
   }
   .miniplayer-border {
     box-shadow: 0 0 0.2rem 0.05rem var(--dark-color-very-light) !important;
