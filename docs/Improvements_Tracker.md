@@ -44,6 +44,7 @@ This document tracks major feature implementations, architectural improvements, 
     -   **Android Native:** Migrated `watch/shiru` directory structure to `watch/froyo`, updated `AndroidManifest.xml`, `strings.xml`, `build.gradle`, and `NativeBridge.java`.
     -   **Refactored Deep Links:** Converted all `shiru://` protocol handlers and links to `froyo://`.
     -   **UI Polish:** Updated all visible text, links, and the Update Modal to reflect the new brand.
+    -   **Windows Icons:** Rebuilt the packaged app, window, and tray icons from the macOS app artwork in `electron/buildResources/icon.icns`. The unread tray icon uses the existing red badge. The crash dialog now uses the same icon as the main window.
 
 ---
 

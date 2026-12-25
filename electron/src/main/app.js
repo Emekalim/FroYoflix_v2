@@ -206,7 +206,7 @@ export default class App {
     this.mainWindow.webContents.on('render-process-gone', async (e, { reason }) => {
       if (reason === 'crashed') {
         if (++crashcount > 10) {
-          await dialog.showMessageBox({ message: 'Crashed too many times.', title: 'FroYo', detail: 'App crashed too many times. For a fix visit https://github.com/Emekalim/FroYoflix_v2/wiki/faq/', icon: '/renderer/public/icon_filled.png' })
+          await dialog.showMessageBox({ message: 'Crashed too many times.', title: 'FroYo', detail: 'App crashed too many times. For a fix visit https://github.com/Emekalim/FroYoflix_v2/wiki/faq/', icon: this.icon })
           shell.openExternal('https://github.com/Emekalim/FroYoflix_v2/wiki/faq/')
         } else {
           app.relaunch()
