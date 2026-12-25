@@ -3,11 +3,12 @@ import { createHash } from 'crypto'
 import { statSync, existsSync, createReadStream, writeFileSync, copyFileSync } from 'fs'
 import { mkdir, rm, stat } from 'fs/promises'
 import { join, basename, dirname, extname } from 'path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { app } from 'electron'
 import { spawn } from 'child_process'
 import ffmpeg from 'fluent-ffmpeg'
 import getPort from 'get-port'
-import { buildHlsMasterPlaylist } from './hls-master-playlist.js'
+import { buildHlsMasterPlaylist, getDefaultAudioTrack, parseAudioTrack } from './hls-master-playlist.js'
 import {
     captureRepairSignals,
     consumeIntentionalStop,
@@ -21,11 +22,12 @@ import {
 } from './subtitle-extraction.js'
 
 // Set FFmpeg binary path — only require ffmpeg-static in dev (it's not bundled in the packaged app)
+const binaryExtension = process.platform === 'win32' ? '.exe' : ''
 const ffmpegBinaryPath = app.isPackaged
-    ? join(process.resourcesPath, 'bin', 'ffmpeg')
+    ? join(process.resourcesPath, 'bin', `ffmpeg${binaryExtension}`)
     : require('ffmpeg-static')
 const ffprobeBinaryPath = app.isPackaged
-    ? join(process.resourcesPath, 'bin', 'ffprobe')
+    ? join(process.resourcesPath, 'bin', `ffprobe${binaryExtension}`)
     : require('ffprobe-static').path
 
 if (app.isPackaged && !existsSync(ffprobeBinaryPath)) {
@@ -400,10 +402,7 @@ export class Transcoder {
             // Returns HLS playlist URL with file parameter embedded
             if (url.pathname === '/init') {
                 const filePath = url.searchParams.get('file')
-                const audioTrackParam = url.searchParams.get('audioTrack')
-                const selectedAudioTrack = Number.isFinite(Number(audioTrackParam))
-                    ? Number(audioTrackParam)
-                    : null
+                const selectedAudioTrack = parseAudioTrack(url.searchParams.get('audioTrack'))
 
                 // Reject invalid or hidden files
                 if (!filePath || !existsSync(filePath) || basename(filePath).startsWith('._')) {
@@ -475,10 +474,7 @@ export class Transcoder {
 
                 const isPlaylistRequest = filename.endsWith('.m3u8')
                 if (isPlaylistRequest) {
-                    const audioTrackParam = url.searchParams.get('audioTrack')
-                    const selectedAudioTrack = Number.isFinite(Number(audioTrackParam))
-                        ? Number(audioTrackParam)
-                        : null
+                    const selectedAudioTrack = parseAudioTrack(url.searchParams.get('audioTrack'))
                     if (!existsSync(filePath)) {
                         const originalFile = url.searchParams.get('file')
                         if (!originalFile) {
@@ -561,77 +557,29 @@ export class Transcoder {
                 return
             }
 
-            // Route: /file?path=<encoded absolute path>
-            // Serves a local file with range request support for Cast device streaming
-            if (url.pathname === '/file') {
-                const filePath = url.searchParams.get('path')
-                if (!filePath || !existsSync(filePath) || basename(filePath).startsWith('._')) {
-                    res.writeHead(400)
-                    res.end('Invalid file')
-                    return
-                }
-
-                let fileStats
-                try { fileStats = statSync(filePath) } catch {
-                    res.writeHead(404)
-                    res.end('Not found')
-                    return
-                }
-
-                const ext = filePath.split('.').pop()?.toLowerCase() || ''
-                const mimeMap = {
-                    mp4: 'video/mp4', mkv: 'video/x-matroska', webm: 'video/webm',
-                    avi: 'video/x-msvideo', mov: 'video/quicktime', ogg: 'video/ogg',
-                    ogv: 'video/ogg', m4v: 'video/mp4', ts: 'video/mp2t', vtt: 'text/vtt'
-                }
-                const contentType = mimeMap[ext] || 'video/mp4'
-                const totalSize = fileStats.size
-
-                const rangeHeader = req.headers['range']
-                if (rangeHeader) {
-                    const [startStr, endStr] = rangeHeader.replace('bytes=', '').split('-')
-                    const start = parseInt(startStr, 10)
-                    const end = endStr ? parseInt(endStr, 10) : totalSize - 1
-                    const chunkSize = end - start + 1
-                    res.writeHead(206, {
-                        'Content-Range': `bytes ${start}-${end}/${totalSize}`,
-                        'Accept-Ranges': 'bytes',
-                        'Content-Length': chunkSize,
-                        'Content-Type': contentType,
-                        'Access-Control-Allow-Origin': '*'
-                    })
-                    createReadStream(filePath, { start, end }).pipe(res)
-                } else {
-                    res.writeHead(200, {
-                        'Content-Length': totalSize,
-                        'Content-Type': contentType,
-                        'Accept-Ranges': 'bytes',
-                        'Access-Control-Allow-Origin': '*'
-                    })
-                    createReadStream(filePath).pipe(res)
-                }
-                return
-            }
-
             res.writeHead(404)
             res.end()
         })
 
         return new Promise((resolve) => {
-            this.server.listen(this.port, () => {
+            this.server.listen(this.port, 'localhost', () => {
                 console.log(`[Transcoder] HLS Server listening on port ${this.port}`)
                 resolve(this.port)
             })
         })
     }
 
-    /**
-     * Returns the HTTP URL that the Cast device can use to stream a local file.
-     * Replaces localhost with the machine's first non-loopback IPv4 address.
-     */
-    getFileUrl(filePath, lanIp) {
-        const host = lanIp || 'localhost'
-        return `http://${host}:${this.port}/file?path=${encodeURIComponent(filePath)}`
+    async prepareCastHls(filePath, selectedAudioTrack, signal) {
+        const options = { selectedAudioTrack }
+        const hash = this.getCacheKey(filePath, options)
+        await this.ensureTranscoding(filePath, hash, options)
+        const deadline = Date.now() + 30000
+        do {
+            signal.throwIfAborted()
+            if (this.getTranscodeStatus(hash).firstSegmentExists) return join(this.tempDir, hash)
+            await delay(500, undefined, { signal })
+        } while (Date.now() < deadline)
+        throw new Error('Timed out preparing Cast video')
     }
 
     /**
@@ -726,9 +674,8 @@ export class Transcoder {
 
         const audioStreams = (metadata?.streams || []).filter((s) => s?.codec_type === 'audio')
         const hasMultiAudio = audioStreams.length > 1
-        const selectedAudioTrack = Number.isFinite(options?.selectedAudioTrack)
-            ? Math.max(0, Math.min(options.selectedAudioTrack, Math.max(audioStreams.length - 1, 0)))
-            : null
+        const selectedAudioTrack = parseAudioTrack(options?.selectedAudioTrack)
+        const defaultAudioIndex = getDefaultAudioTrack(audioStreams, selectedAudioTrack)
 
         const encodedSource = encodeURIComponent(filePath)
         const audioTrackQuery = selectedAudioTrack != null ? `&audioTrack=${selectedAudioTrack}` : ''
@@ -745,9 +692,7 @@ export class Transcoder {
                     uri: `audio_${idx}.m3u8?file=${encodedSource}${audioTrackQuery}`,
                     name,
                     language,
-                    isDefault: selectedAudioTrack != null
-                        ? idx === selectedAudioTrack
-                        : Boolean(stream?.disposition?.default)
+                    isDefault: idx === defaultAudioIndex
                 }
             })
             : []
@@ -770,6 +715,7 @@ export class Transcoder {
                 inputPath,
                 audioStreams,
                 selectedAudioTrack,
+                defaultAudioIndex,
                 isRetry,
                 useRepaired
             })
@@ -886,7 +832,7 @@ export class Transcoder {
         })
     }
 
-    startMultiAudioTranscoding({ filePath, hash, cacheDir, inputPath, audioStreams, selectedAudioTrack = null, isRetry, useRepaired }) {
+    startMultiAudioTranscoding({ filePath, hash, cacheDir, inputPath, audioStreams, selectedAudioTrack, defaultAudioIndex, isRetry, useRepaired }) {
         // Single FFmpeg process with multiple HLS outputs.
         //
         // The video playlist muxes video + the default audio track together.
@@ -899,12 +845,7 @@ export class Transcoder {
         // All audio tracks are also produced as separate EXT-X-MEDIA playlists so
         // that hls.js in the native player can still offer full track switching.
 
-        // Find which audio stream is flagged as default; fall back to the first one.
-        const defaultAudioIdx = audioStreams.findIndex(s => s.disposition?.default === 1)
-        const defaultIdx = Number.isFinite(selectedAudioTrack) && selectedAudioTrack >= 0 && selectedAudioTrack < audioStreams.length
-            ? selectedAudioTrack
-            : (defaultAudioIdx >= 0 ? defaultAudioIdx : 0)
-        const defaultStream = audioStreams[defaultIdx]
+        const defaultStream = audioStreams[defaultAudioIndex]
 
         const args = []
 

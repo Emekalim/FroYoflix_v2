@@ -3,6 +3,9 @@ import os from 'node:os'
 
 import electron from 'electron'
 
+import { parseAudioTrack } from '../hls-master-playlist.js'
+import { startCastMediaServer } from './media-server.js'
+
 const require = createRequire(import.meta.url)
 const { Bonjour } = require('bonjour-service')
 const { Client, DefaultMediaReceiver } = require('castv2-client')
@@ -96,13 +99,6 @@ function getLanIp() {
   return (privateAddr || candidates[0])?.address || null
 }
 
-function toReachableUrl(url) {
-  if (!url) return url
-  const lanIp = getLanIp()
-  if (!lanIp) return url
-  return url.replace(/^(https?:\/\/)(127\.0\.0\.1|localhost)(:\d+)/, `$1${lanIp}$3`)
-}
-
 function contentTypeFromUrl(url) {
   if (!url) return 'video/mp4'
   const path = url.split('?')[0].toLowerCase()
@@ -132,35 +128,24 @@ function normalizeCastContentType(url, requestedType = null) {
   return supportedTypes.has(requestedType) ? requestedType : inferredType
 }
 
-function preferReceiverSafeHlsVariant(url) {
-  if (!url) return url
-  return url.replace(/(\/hls\/[a-f0-9]+)\/master\.m3u8(\?.*)?$/i, (_, basePath, query = '') => {
-    return `${basePath}/playlist.m3u8${query}`
-  })
-}
-
-function getSelectedAudioTrack(payload) {
-  const value = Number(payload?.selectedAudioTrack)
-  return Number.isFinite(value) && value >= 0 ? value : null
-}
-
-function appendAudioTrack(url, selectedAudioTrack) {
-  if (!url || selectedAudioTrack == null) return url
-  const parsed = new URL(url)
-  parsed.searchParams.set('audioTrack', String(selectedAudioTrack))
-  return parsed.toString()
-}
-
-function getFileBackedHlsSource(url) {
-  if (!url) return null
-  try {
-    const parsed = new URL(url)
-    const filePath = parsed.searchParams.get('file')
-    if (!filePath || !/\/hls\/[a-f0-9]+\//i.test(parsed.pathname)) return null
-    return decodeURIComponent(filePath)
-  } catch {
-    return null
+function getCastSource(rawUrl, transcoderPort) {
+  if (rawUrl.startsWith('file://')) {
+    return { filePath: decodeURIComponent(rawUrl.slice('file://'.length)) }
   }
+  const url = new URL(rawUrl)
+  if (!['http:', 'https:'].includes(url.protocol)) throw new Error('Unsupported Cast media URL')
+  const isLoopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  if (!isLoopback) return { remoteUrl: url.href }
+  if (url.protocol === 'http:' && url.port === String(transcoderPort) &&
+      /^\/hls\/[a-f0-9]+\/(master|playlist)\.m3u8$/.test(url.pathname)) {
+    const filePath = url.searchParams.get('file')
+    if (filePath) return { filePath, transcode: true }
+  }
+  if (url.protocol === 'http:' && /^\/webtorrent\/[a-f0-9]{40}\/.+/.test(url.pathname)) {
+    url.hostname = 'localhost'
+    return { torrentUrl: url.href }
+  }
+  throw new Error('Unsupported local Cast media URL')
 }
 
 function normalizeCastTrackLanguage(language) {
@@ -213,12 +198,15 @@ export class CastSenderService {
     this.browser = null
     this.receivers = new Map()
     this.currentReceiverId = null
+    this.receiverAddress = null
     this.client = null
     this.player = null
     this.mediaPollInterval = null
     this.state = createDefaultState()
     this.closeReason = null
     this.endingSession = false
+    this.pendingMediaLoad = null
+    this.activeMediaLoad = null
 
     this.registerIpc()
   }
@@ -245,6 +233,9 @@ export class CastSenderService {
       return this.getState()
     })
     ipcMain.handle('cast:loadMedia', async (event, payload) => {
+      if (event.sender !== this.mainWindow.webContents || event.senderFrame !== event.sender.mainFrame) {
+        throw new Error('Cast playback must be requested by the main window')
+      }
       await this.ensureReady()
       return this.loadMedia(payload)
     })
@@ -289,16 +280,25 @@ export class CastSenderService {
     )
   }
 
+  stopMediaServing() {
+    this.pendingMediaLoad?.abort()
+    this.activeMediaLoad?.abort()
+    this.pendingMediaLoad = null
+    this.activeMediaLoad = null
+  }
+
   clearActiveSession({
     bridgeStatus = 'ready',
     sessionState = 'NO_SESSION',
     lastError = null
   } = {}) {
     this.stopMediaPolling()
+    this.stopMediaServing()
     this.closeReason = null
     this.client = null
     this.player = null
     this.currentReceiverId = null
+    this.receiverAddress = null
     this.updateState({
       bridgeStatus,
       castState: castStateFor(this.receivers.size, false),
@@ -456,7 +456,9 @@ export class CastSenderService {
 
   attachClientLifecycle(client, receiver) {
     client.on('error', (error) => {
+      if (this.client && this.client !== client) return
       this.stopMediaPolling()
+      this.stopMediaServing()
       this.closeReason = 'error'
       this.updateState({
         bridgeStatus: 'error',
@@ -476,10 +478,13 @@ export class CastSenderService {
       })
     })
     client.on('close', () => {
+      if (this.client && this.client !== client) return
       this.stopMediaPolling()
+      this.stopMediaServing()
       this.client = null
       this.player = null
       this.currentReceiverId = null
+      this.receiverAddress = null
       const closeReason = this.closeReason
       this.closeReason = null
       this.updateState({
@@ -578,6 +583,7 @@ export class CastSenderService {
 
     this.client = client
     this.player = player
+    this.receiverAddress = receiver.ipAddress
 
     player.on('close', () => {
       if (this.player !== player) return
@@ -616,54 +622,38 @@ export class CastSenderService {
     return this.getState()
   }
 
-  async loadMedia(payload = {}) {
-    if (!this.hasActiveSession()) {
-      throw new Error('No active Cast session. Connect to a device first.')
-    }
-
-    const rawUrl = payload.url
-    if (!rawUrl) throw new Error('loadMedia: url is required')
-
-    const TRANSCODE_EXTS = /\.(mkv|avi|wmv|flv|ts|m2ts)$/i
-
-    let url
-    let contentType
-    const lanIp = getLanIp()
-    const selectedAudioTrack = getSelectedAudioTrack(payload)
-    let tracks = []
-    let activeTrackIds = []
-
-    const prepareTranscodedHls = async (filePath) => {
-      const audioTrackQuery = selectedAudioTrack != null
-        ? `&audioTrack=${selectedAudioTrack}`
-        : ''
-      const initRes = await fetch(`http://localhost:${this.transcoder.port}/init?file=${encodeURIComponent(filePath)}${audioTrackQuery}`)
-      if (!initRes.ok) throw new Error(`Transcoder init failed: ${initRes.status}`)
-      const { url: hlsUrl, hash } = await initRes.json()
-
-      let waited = 0
-      while (waited < 30000) {
-        const statusRes = await fetch(`http://localhost:${this.transcoder.port}/status?hash=${hash}`)
-        const status = await statusRes.json()
-        if (status.firstSegmentExists) break
-        await new Promise(r => setTimeout(r, 500))
-        waited += 500
+  async prepareMedia(payload, signal) {
+    const source = getCastSource(payload.url, this.transcoder?.port)
+    const transcode = source.transcode || /\.(mkv|avi|wmv|flv|ts|m2ts)$/i.test(source.filePath || '')
+    const hlsDirectory = transcode
+      ? await this.transcoder.prepareCastHls(source.filePath, parseAudioTrack(payload.selectedAudioTrack), signal)
+      : null
+    const media = hlsDirectory ? { hlsDirectory } : source.remoteUrl ? null : source
+    const selectedSubtitle = payload.selectedSubtitle
+    const sourcePath = getSubtitleSourcePath(selectedSubtitle)
+    let subtitlePath
+    if (sourcePath && this.transcoder) {
+      try {
+        subtitlePath = await this.transcoder.ensureCastSubtitleVtt(sourcePath)
+      } catch (error) {
+        console.warn('[Cast] Failed to prepare subtitle track:', error)
       }
-
-      return preferReceiverSafeHlsVariant(
-        hlsUrl.replace(/localhost|127\.0\.0\.1/, lanIp || 'localhost')
-      )
     }
 
-    const prepareSelectedSubtitleTrack = async () => {
-      if (!this.transcoder?.port) return
-      const selectedSubtitle = payload?.selectedSubtitle
-      const sourcePath = getSubtitleSourcePath(selectedSubtitle)
-      if (!selectedSubtitle || !sourcePath) return
-
-      const vttPath = await this.transcoder.ensureCastSubtitleVtt(sourcePath)
-      const subtitleUrl = this.transcoder.getFileUrl(vttPath, lanIp)
-      tracks = [{
+    signal.throwIfAborted()
+    const { mediaUrl, subtitleUrl } = await startCastMediaServer({
+      host: getLanIp(),
+      receiverAddress: this.receiverAddress,
+      media,
+      subtitlePath,
+      signal
+    })
+    return {
+      url: mediaUrl || source.remoteUrl,
+      contentType: hlsDirectory
+        ? 'application/x-mpegurl'
+        : normalizeCastContentType(source.torrentUrl || mediaUrl || source.remoteUrl, payload.contentType),
+      tracks: subtitleUrl ? [{
         trackId: 1,
         type: 'TEXT',
         trackContentId: subtitleUrl,
@@ -671,83 +661,71 @@ export class CastSenderService {
         name: selectedSubtitle.name || selectedSubtitle.language || 'Subtitles',
         language: normalizeCastTrackLanguage(selectedSubtitle.language),
         subtype: 'SUBTITLES'
-      }]
-      activeTrackIds = [1]
+      }] : []
     }
+  }
 
-    if (rawUrl.startsWith('file://')) {
-      if (!this.transcoder?.port) throw new Error('File server not ready — transcoder has not started yet.')
-      const filePath = decodeURIComponent(rawUrl.replace('file://', ''))
-
-      if (TRANSCODE_EXTS.test(filePath)) {
-        url = await prepareTranscodedHls(filePath)
-        contentType = 'application/x-mpegurl'
-      } else {
-        url = this.transcoder.getFileUrl(filePath, lanIp)
-        contentType = normalizeCastContentType(url, payload.contentType)
-      }
-    } else {
-      const originalFile = this.transcoder?.port ? getFileBackedHlsSource(rawUrl) : null
-      if (originalFile && TRANSCODE_EXTS.test(originalFile)) {
-        url = await prepareTranscodedHls(originalFile)
-        contentType = 'application/x-mpegurl'
-      } else {
-        url = preferReceiverSafeHlsVariant(appendAudioTrack(toReachableUrl(rawUrl), selectedAudioTrack))
-        contentType = normalizeCastContentType(url, payload.contentType)
-      }
+  async loadMedia(payload = {}) {
+    if (!this.hasActiveSession() || this.endingSession) {
+      throw new Error('No active Cast session. Connect to a device first.')
     }
+    if (!payload.url) throw new Error('loadMedia: url is required')
+
+    const player = this.player
+    this.pendingMediaLoad?.abort()
+    const load = new AbortController()
+    const { signal } = load
+    this.pendingMediaLoad = load
 
     try {
-      await prepareSelectedSubtitleTrack()
-    } catch (error) {
-      console.warn('[Cast] Failed to prepare subtitle track:', error)
-      tracks = []
-      activeTrackIds = []
-    }
+      const { url, contentType, tracks } = await this.prepareMedia(payload, signal)
+      signal.throwIfAborted()
 
-    const streamType = 'BUFFERED'
+      const title = payload.title || ''
+      const media = {
+        contentId: url,
+        contentType,
+        streamType: 'BUFFERED',
+        metadata: {
+          metadataType: 0,
+          title,
+          images: payload.thumbnail ? [{ url: payload.thumbnail }] : []
+        },
+        tracks
+      }
+      const loadOptions = { autoplay: true }
+      if (Number.isFinite(payload.startTime) && payload.startTime > 0) loadOptions.currentTime = payload.startTime
+      if (tracks.length) loadOptions.activeTrackIds = [1]
 
-    const title = payload.title || null
-    const thumbnail = payload.thumbnail || null
-    const startTime = Number.isFinite(payload.startTime) && payload.startTime > 0
-      ? payload.startTime
-      : undefined
-
-    const media = {
-      contentId: url,
-      contentType,
-      streamType,
-      metadata: {
-        metadataType: 0,
-        title: title || '',
-        images: thumbnail ? [{ url: thumbnail }] : []
-      },
-      tracks
-    }
-
-    const loadOptions = { autoplay: true }
-    if (startTime !== undefined) loadOptions.currentTime = startTime
-    if (activeTrackIds.length) loadOptions.activeTrackIds = activeTrackIds
-
-    await new Promise((resolve, reject) => {
-      this.player.load(media, loadOptions, (error, status) => {
-        if (error) { reject(error); return }
-        resolve(status)
+      await new Promise((resolve, reject) => {
+        const onAbort = () => reject(signal.reason)
+        signal.addEventListener('abort', onAbort, { once: true })
+        player.load(media, loadOptions, (error, status) => {
+          signal.removeEventListener('abort', onAbort)
+          if (error) reject(error)
+          else resolve(status)
+        })
       })
-    })
+      signal.throwIfAborted()
 
-    this.updateState({
-      bridgeStatus: 'ready',
-      castState: 'CONNECTED',
-      sessionState: 'SESSION_STARTED',
-      session: {
-        ...this.state.session,
-        statusText: title ? `Playing: ${title}` : 'Playing'
-      },
-      lastError: null
-    })
-    await this.refreshMediaState().catch(() => {})
-    return this.getState()
+      this.activeMediaLoad?.abort()
+      this.activeMediaLoad = load
+      this.updateState({
+        bridgeStatus: 'ready',
+        castState: 'CONNECTED',
+        sessionState: 'SESSION_STARTED',
+        session: {
+          ...this.state.session,
+          statusText: title ? `Playing: ${title}` : 'Playing'
+        },
+        lastError: null
+      })
+      await this.refreshMediaState().catch(() => {})
+      return this.getState()
+    } finally {
+      if (this.pendingMediaLoad === load) this.pendingMediaLoad = null
+      if (this.activeMediaLoad !== load) load.abort()
+    }
   }
 
   async control(payload = {}) {
@@ -796,6 +774,7 @@ export class CastSenderService {
   }
 
   async endSession() {
+    this.stopMediaServing()
     if (!this.client || !this.player) {
       return this.clearActiveSession()
     }
@@ -850,6 +829,7 @@ export class CastSenderService {
 
   async destroy() {
     this.stopMediaPolling()
+    this.stopMediaServing()
     if (this.browser) {
       this.browser.stop()
       this.browser = null

@@ -251,16 +251,6 @@
           description:
             "This torrent's audio codec is not supported, try a different release by disabling Autoplay Torrents in RSS settings.",
         });
-      } else if (video.audioTracks.length > 1) {
-        const preferredTrack = [...video.audioTracks].find(
-          ({ language }) => language === $settings.audioLanguage,
-        );
-        if (preferredTrack) return selectAudio(preferredTrack.id);
-
-        const japaneseTrack = [...video.audioTracks].find(
-          ({ language }) => language === "jpn",
-        );
-        if (japaneseTrack) return selectAudio(japaneseTrack.id);
       }
     }
   }
@@ -435,21 +425,6 @@
       typeof hls.audioTrack === "number" ? hls.audioTrack : hlsAudioTrackIndex;
   }
 
-  function selectPreferredHlsAudioTrack() {
-    if (!hls || !hlsAudioTracks?.length) return;
-    const preferredLang = $settings.audioLanguage;
-    const langOf = (track) => track?.lang || track?.language || "";
-
-    let idx = hlsAudioTracks.findIndex((track) => langOf(track) === preferredLang);
-    if (idx < 0) idx = hlsAudioTracks.findIndex((track) => langOf(track) === "jpn");
-    if (idx < 0) idx = hlsAudioTracks.findIndex((track) => track?.default === true);
-    if (idx < 0) idx = 0;
-
-    if (Number.isFinite(idx) && idx !== hls.audioTrack) {
-      hls.audioTrack = idx;
-      hlsAudioTrackIndex = idx;
-    }
-  }
   let transcoderPort = null;
   async function handleCurrent(file) {
     // Skip hidden files
@@ -569,15 +544,10 @@
               nudgeMaxRetry: 10,
               fragLoadingMaxRetry: 10,
               manifestLoadingMaxRetry: 10,
-              audioPreference: { lang: $settings.audioLanguage },
             });
 
             hlsAudioTracks = [];
             hlsAudioTrackIndex = -1;
-            const syncAudioTracks = () => {
-              updateHlsAudioTracks();
-              selectPreferredHlsAudioTrack();
-            };
 
             hls.loadSource(hlsUrl);
             hls.attachMedia(video);
@@ -610,8 +580,8 @@
               }
             });
 
-            hls.on(Hls.Events.MANIFEST_PARSED, syncAudioTracks);
-            hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncAudioTracks);
+            hls.on(Hls.Events.MANIFEST_PARSED, updateHlsAudioTracks);
+            hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, updateHlsAudioTracks);
             hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (event, data) => {
               const idx = Number(data?.id);
               hlsAudioTrackIndex = Number.isFinite(idx) ? idx : hls.audioTrack;
@@ -716,16 +686,11 @@
           maxMaxBufferLength: 60,
           enableWorker: true,
           lowLatencyMode: false,
-          audioPreference: { lang: $settings.audioLanguage },
         });
 
         hlsAudioTracks = [];
         hlsAudioTrackIndex = -1;
-        const syncAudioTracks = () => {
-          updateHlsAudioTracks();
-          selectPreferredHlsAudioTrack();
-        };
-        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, syncAudioTracks);
+        hls.on(Hls.Events.AUDIO_TRACKS_UPDATED, updateHlsAudioTracks);
         hls.on(Hls.Events.AUDIO_TRACK_SWITCHED, (event, data) => {
           const idx = Number(data?.id);
           hlsAudioTrackIndex = Number.isFinite(idx) ? idx : hls.audioTrack;
@@ -1297,7 +1262,6 @@
     if ("audioTracks" in HTMLVideoElement.prototype && video?.audioTracks?.length) {
       const enabledIndex = [...video.audioTracks].findIndex((track) => track.enabled);
       if (enabledIndex >= 0) return enabledIndex;
-      return 0;
     }
     return undefined;
   }

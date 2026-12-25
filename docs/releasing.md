@@ -2,7 +2,7 @@
 
 ## How to cut a release
 
-Releases are triggered by pushing a version tag. CI builds Electron for Windows and macOS automatically, along with the Android release pipeline.
+Releases are triggered by pushing a version tag. CI builds Electron for Windows and macOS automatically. Dispatch the Electron workflow on a branch to validate Windows packaging without publishing a release.
 
 ### Steps
 
@@ -46,8 +46,8 @@ Keep both in sync — they should always have the same version number.
 
 | Artifact | Platform |
 |----------|----------|
-| `windows-FroYo-vX.Y.Z.exe` | Windows installer |
-| `windows-FroYo-vX.Y.Z-portable.exe` | Windows portable |
+| `win-FroYo-vX.Y.Z-installer.exe` | Windows installer |
+| `win-FroYo-vX.Y.Z-portable.exe` | Windows portable |
 | `mac-FroYo-vX.Y.Z.zip` | macOS universal build |
 | `android-FroYo-vX.Y.Z.apk` | Android (signed) |
 | `latest.yml` | Windows Electron auto-updater manifest |

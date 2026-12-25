@@ -171,8 +171,10 @@ export default class TorrentClient extends WebTorrent {
     activityInterval.unref?.()
 
     const createServer = controller => {
-      this.server = this.createServer({ controller }, serverMode)
-      this.server.listen(0, () => { })
+      const localOnly = serverMode === 'node' && !SUPPORTS.isAndroid
+      this.server = this.createServer(localOnly ? { hostname: 'localhost' } : { controller }, serverMode)
+      if (localOnly) this.server.listen(0, 'localhost')
+      else this.server.listen(0, () => { })
     }
     if (controller) controller.then(createServer)
     else createServer()

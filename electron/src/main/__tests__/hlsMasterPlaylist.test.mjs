@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict'
 
-import { buildHlsMasterPlaylist } from '../hls-master-playlist.js'
+import { buildHlsMasterPlaylist, getDefaultAudioTrack, parseAudioTrack } from '../hls-master-playlist.js'
+
+{
+  const streams = [{ disposition: { default: 0 } }, { disposition: { default: 1 } }]
+  const absent = new URLSearchParams().get('audioTrack')
+  assert.equal(parseAudioTrack(absent), null)
+  assert.equal(parseAudioTrack(''), null)
+  assert.equal(parseAudioTrack('1.5'), null)
+  assert.equal(getDefaultAudioTrack(streams, absent), 1)
+  assert.equal(getDefaultAudioTrack(streams, parseAudioTrack('0')), 0)
+  assert.equal(getDefaultAudioTrack(streams, parseAudioTrack('9')), 1)
+  assert.equal(getDefaultAudioTrack([{}], null), 0)
+}
 
 {
   const master = buildHlsMasterPlaylist({

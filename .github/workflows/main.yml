@@ -15,7 +15,6 @@ env:
 
 jobs:
   release-windows:
-    if: ${{ false }}
     runs-on: windows-latest
 
     steps:
@@ -75,20 +74,44 @@ jobs:
           cd electron
           pnpm install --frozen-lockfile
 
-      - name: Build and Publish
+      - name: Build Windows packages
+        env:
+          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        working-directory: electron
+        shell: bash
+        run: |
+          pnpm run web:build
+          pnpm exec electron-builder --win --x64 --publish never
+          version="$(node -p "require('./package.json').version")"
+          for file in "win-FroYo-v${version}-installer.exe" "win-FroYo-v${version}-installer.exe.blockmap" "win-FroYo-v${version}-portable.exe" latest.yml; do
+            if [[ ! -s "dist/$file" ]]; then
+              echo "Missing Windows release artifact: $file" >&2
+              exit 1
+            fi
+          done
+          test -s dist/win-unpacked/resources/bin/ffmpeg.exe
+          test -s dist/win-unpacked/resources/bin/ffprobe.exe
+
+      - name: Publish Windows packages
+        if: github.ref_type == 'tag'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+        working-directory: electron
+        shell: bash
         run: |
-          cd electron
-          pnpm run web:build
-          pnpm exec electron-builder --win --publish never
-          gh release upload "${GITHUB_REF_NAME}" \
-            "dist/win-FroYo-v${GITHUB_REF_NAME#v}-installer.exe" \
-            "dist/win-FroYo-v${GITHUB_REF_NAME#v}-installer.exe.blockmap" \
-            "dist/win-FroYo-v${GITHUB_REF_NAME#v}-portable.exe" \
-            "dist/latest.yml" \
-            --clobber
+          version="$(node -p "require('./package.json').version")"
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag $GITHUB_REF_NAME does not match the app version v$version" >&2
+            exit 1
+          fi
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || \
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes "" || \
+            gh release view "$GITHUB_REF_NAME" >/dev/null
+          gh release upload "$GITHUB_REF_NAME" \
+            "dist/win-FroYo-v${version}-installer.exe" \
+            "dist/win-FroYo-v${version}-installer.exe.blockmap" \
+            "dist/win-FroYo-v${version}-portable.exe" \
+            dist/latest.yml --clobber
 #
 #  release-linux:
 #    runs-on: ubuntu-latest
@@ -121,6 +144,7 @@ jobs:
 #          pnpm run publish
 
   build-macos-x64:
+    if: github.ref_type == 'tag'
     runs-on: macos-15-intel
 
     steps:
@@ -170,6 +194,7 @@ jobs:
           if-no-files-found: error
 
   build-macos-arm64:
+    if: github.ref_type == 'tag'
     runs-on: macos-latest
 
     steps:
@@ -274,8 +299,10 @@ jobs:
         run: |
           gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1 || \
             gh release create "${GITHUB_REF_NAME}" \
+              --verify-tag \
               --title "${GITHUB_REF_NAME}" \
-              --notes ""
+              --notes "" || \
+            gh release view "${GITHUB_REF_NAME}" >/dev/null
 
       - name: Package and publish universal zip
         env:
@@ -292,8 +319,8 @@ jobs:
   publish-release-notes:
     runs-on: ubuntu-latest
     needs:
+      - release-windows
       - release-macos
-    if: ${{ always() && needs.release-macos.result == 'success' }}
     env:
       RELEASE_TAG: ${{ github.ref_name }}
 

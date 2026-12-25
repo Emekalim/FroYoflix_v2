@@ -47,6 +47,7 @@ This document tracks major feature implementations, architectural improvements, 
     -   **Refactored Deep Links:** Converted all `shiru://` protocol handlers and links to `froyo://`.
     -   **UI Polish:** Updated all visible text, links, and the Update Modal to reflect the new brand.
     -   **Windows Icons:** Rebuilt the packaged app, window, and tray icons from the macOS app artwork in `electron/buildResources/icon.icns`. The unread tray icon uses the existing red badge. The crash dialog now uses the same icon as the main window.
+    -   **Windows Releases:** Restored installer, portable, and updater asset publishing on version tags. Branch dispatches validate Windows packaging without publishing a release.
 
 ### 6. Electron Updater Refactor
 **Goal:** Make desktop updates a first-class subsystem with a stable main-process service, preload API, and renderer state model.
@@ -177,6 +178,7 @@ This document tracks major feature implementations, architectural improvements, 
     -   ✅ **(2026-06-08)** Added v1 Cast text-subtitle carryover for local sidecar/extracted subtitles: the selected text subtitle is converted to WebVTT on demand and attached as an active Cast text track at load time.
     -   ✅ **(2026-06-08)** Added Cast session remote controls in `electron/src/main/cast/service.js` and `common/routes/player/PlayerPage.svelte` so play/pause, seek, mute, and volume changes are routed to the active Cast receiver while the local player pauses and the UI reflects remote playback state.
     -   ✅ **(2026-06-09)** Fixed two Cast handoff regressions in `common/routes/player/PlayerPage.svelte` — seekbar clicks/drags now compute the Cast target time before any async pause request so Cast seeking no longer races against pointer release, and ending a Cast session now restores local playback from a renderer-side snapshot that preserves the remote paused/playing state, resume time, and last known duration until local metadata is available again.
+    -   ✅ **(2026-12-24)** Bound the desktop transcoder and WebTorrent HTTP server to localhost. Cast uses a receiver-specific URL for the current media and subtitles, and revokes access on disconnect. HLS uses the stream's declared default audio track when no override is requested.
     -   ⚠️ Active subtitle switching during an existing Cast session, full alternate-audio switching on the receiver, torrent-embedded subtitle carryover, and image-subtitle support (PGS/VobSub) remain future phases.
 
 ---

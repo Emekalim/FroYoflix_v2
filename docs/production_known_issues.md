@@ -9,6 +9,10 @@
 
 This document specifically tracks technical issues that only manifest in the **Production Build** (e.g., after `npm run build` or in the packaged application), along with their root causes and resolution roadmaps.
 
+## Cast media access in desktop v1.1.0
+
+**IN PROGRESS** — The source fix is ready for the next desktop release. The Cast media server now grants access only to the connected receiver and closes its listener when the session ends. The local transcoder stays on localhost. See `electron/src/main/cast/media-server.js:71` and `electron/src/main/transcoder.js:565`.
+
 ## 🔴 Critical Blockers (Prevent App Launch)
 
 ### 1. `Cannot find module 'fluent-ffmpeg'`

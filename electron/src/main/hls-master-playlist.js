@@ -8,6 +8,18 @@ function truthy(value) {
   return value === true || value === 1 || value === '1' || value === 'true' || value === 'yes'
 }
 
+export function parseAudioTrack(value) {
+  if (typeof value === 'string' && /^\d+$/.test(value)) value = Number(value)
+  return Number.isSafeInteger(value) && value >= 0 ? value : null
+}
+
+export function getDefaultAudioTrack(streams, selectedTrack) {
+  selectedTrack = parseAudioTrack(selectedTrack)
+  if (selectedTrack != null && selectedTrack < streams.length) return selectedTrack
+  const declaredDefault = streams.findIndex(stream => truthy(stream.disposition?.default))
+  return declaredDefault >= 0 ? declaredDefault : 0
+}
+
 /**
  * Build an HLS master playlist that supports alternate audio renditions.
  *
