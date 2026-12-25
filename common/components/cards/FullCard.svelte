@@ -13,9 +13,9 @@
   export let variables = null
   let _variables = variables
 
-  let media
-  $: if (data && !media) media = mediaCache.value[data?.id]
-  mediaCache.subscribe((value) => {
+  let media = mediaCache.value[data?.id] || data
+  $: if (data && !media) media = mediaCache.value[data?.id] || data
+  const unsubscribeCache = mediaCache.subscribe((value) => {
     const nextMedia = value?.[data?.id]
     if (nextMedia && (JSON.stringify(nextMedia) !== JSON.stringify(media))) media = nextMedia
   })
@@ -26,6 +26,14 @@
     else modal.open(modal.ANIME_DETAILS, media)
   }
 
+  function handleKeydown (event) {
+    if (event.key === ' ') {
+      event.preventDefault()
+      event.stopPropagation()
+      viewMedia()
+    }
+  }
+
   let airingInterval
   let _airingAt = null
   $: airingInfo = getAiringInfo(_airingAt)
@@ -33,26 +41,31 @@
     _airingAt = media && _variables?.scheduleList && airingAt(media, _variables)
     if (_variables?.scheduleList) airingInterval = setInterval(() => airingInfo = getAiringInfo(_airingAt), 60_000)
   })
-  onDestroy(() => clearTimeout(airingInterval))
+  onDestroy(() => {
+    clearTimeout(airingInterval)
+    unsubscribeCache?.()
+  })
+
+  $: cardTitle = anilistClient.title(media)
 </script>
 
-<div class='d-flex px-md-20 py-10 position-relative justify-content-center full-card-ct' use:click={viewMedia}>
-  <div class='card load-in m-0 p-0 pointer full-card {airingInfo?.episode.match(/out for/i) ? `airing` : ``}' style:--color={media.coverImage.color || 'var(--tertiary-color)'}>
+<div role='button' tabindex='0' class='d-flex px-md-20 py-10 position-relative justify-content-center full-card-ct w-full' aria-label={[cardTitle, formatMap[media?.format], media?.seasonYear].filter(Boolean).join(', ')} use:click={viewMedia} on:keydown={handleKeydown}>
+  <div class='card load-in m-0 p-0 pointer full-card {airingInfo?.episode.match(/out for/i) ? `airing` : ``}' style:--color={media?.coverImage?.color || 'var(--tertiary-color)'}>
     <div class='row h-full'>
       <div class='img-col d-inline-block position-relative col-3 col-md-4'>
         <span class='airing-badge rounded-10 font-weight-semi-bold text-light bg-success' class:d-none={!airingInfo?.episode?.match(/out for/i)}>AIRING</span>
-        <SmartImage class='cover-img cover-color w-full h-270' color={media.coverImage.color || 'var(--tertiary-color)'} images={[media.coverImage.extraLarge, media.coverImage?.medium, './404_cover.png']}/>
+        <SmartImage class='cover-img cover-color w-full h-270' alt={cardTitle} color={media?.coverImage?.color || 'var(--tertiary-color)'} images={[media?.coverImage?.extraLarge, media?.coverImage?.medium, './404_cover.png']}/>
         {#if !_variables?.scheduleList}
           <AudioLabel {media} />
         {/if}
       </div>
       <div class='col h-full card-grid'>
         <div class='px-15 py-10 bg-very-dark'>
-          <h5 class='m-0 text-white text-capitalize font-weight-bold title'>
+          <h5 class='m-0 text-white text-capitalize font-weight-bold title' title={cardTitle}>
             {#if media?.source !== 'TMDB' && media.mediaListEntry?.status}
               <div style:--statusColor={statusColorMap[media.mediaListEntry.status]} class='list-status-circle d-inline-flex overflow-hidden mr-5' title={media.mediaListEntry.status} />
             {/if}
-            {anilistClient.title(media)}
+            {cardTitle}
           </h5>
           <div class='details text-muted m-0 pt-5 text-capitalize d-flex flex-wrap'>
               <span class='badge pl-5 pr-5'>
@@ -164,18 +177,26 @@
     margin-bottom: .1rem;
   }
   .card {
-    width: 52rem !important;
+    width: min(100%, 52rem) !important;
+    max-width: 100%;
     height: 27rem !important;
     box-shadow: hsla(var(--dark-color-very-light-hsl), 0.3) 0px 7px 15px, hsla(var(--dark-color-very-light-hsl), 0.05) 0px 4px 4px;
     contain-intrinsic-height: 27rem;
     transition: transform 0.2s ease;
   }
-  .card:hover{
-    transform: scale(1.03);
+  .full-card-ct:hover .card,
+  .full-card-ct:focus-visible .card {
+    transform: scale(1.02);
+  }
+  .full-card-ct:focus-visible {
+    outline: 2px solid var(--tertiary-color);
+    outline-offset: -2px;
+    border-radius: 0.6rem;
   }
   .card-grid {
     display: grid;
     grid-template-rows: auto 1fr auto;
+    min-width: 0;
   }
   .badge-color {
     background-color: var(--color) !important;

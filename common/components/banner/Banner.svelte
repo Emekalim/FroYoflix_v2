@@ -25,10 +25,13 @@
   {#await data}
     <BannerSk />
   {:then res}
-    {#if !res.errors}
-      <FullBanner mediaList={shuffleAndFilter(res?.data?.Page?.media?.filter(media => media))} />
-    {:else}
-      <ErrorCard promise={res} />
+    {@const mediaList = res && !res.errors ? shuffleAndFilter(res?.data?.Page?.media?.filter(Boolean) || []) : []}
+    {#if !res?.errors && mediaList.length}
+      <FullBanner {mediaList} />
+    {:else if res?.errors}
+      <ErrorCard promise={res} compact={true} />
     {/if}
+  {:catch error}
+    <ErrorCard promise={Promise.reject(error)} compact={true} />
   {/await}
 </div>

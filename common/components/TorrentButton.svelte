@@ -92,6 +92,13 @@
                         ? TvMinimalPlay
                         : Download
 </script>
-<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class}' class:not-allowed={!buttonInteractive && (activeTorrent || disabled)} class:not-reactive={!buttonInteractive && (activeTorrent || disabled)} disabled={disabled && !buttonInteractive} data-toggle='tooltip' data-placement='left' data-title={buttonTitle} use:click={() => { if (buttonInteractive) stage(torrentID, search, activeHash) }}>
-    <svelte:component this={buttonIcon} {size} {strokeWidth} style={buttonColor ? `color: ${buttonColor}` : ''} />
+<button type='button' class='torrent-button d-flex align-items-center justify-content-center {$$restProps.class || ""}' class:not-allowed={!buttonInteractive && (activeTorrent || disabled)} class:not-reactive={!buttonInteractive && (activeTorrent || disabled)} disabled={disabled && !buttonInteractive} aria-label={buttonTitle} aria-disabled={!buttonInteractive} title={buttonTitle} data-toggle='tooltip' data-placement='left' data-title={buttonTitle} use:click={() => { if (buttonInteractive) stage(torrentID, search, activeHash) }}>
+    <svelte:component this={buttonIcon} {size} {strokeWidth} style={buttonColor ? `color: ${buttonColor}` : ''} aria-hidden='true' />
 </button>
+
+<style>
+    .torrent-button:focus-visible {
+        outline: 2px solid var(--tertiary-color);
+        outline-offset: 2px;
+    }
+</style>

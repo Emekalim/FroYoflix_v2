@@ -89,33 +89,59 @@
     }
   }
   afterUpdate(handleUpdate)
+  function retryLoad () {
+    opts.preview.value = opts.load(1, loadableLength, { ...opts.variables })
+  }
+
   onDestroy(() => {
     observer?.disconnect()
     observer = null
     window.removeEventListener('resize', handleUpdate)
-    scrollContainer.removeEventListener('scroll', handleScroll)
+    scrollContainer?.removeEventListener('scroll', handleScroll)
   })
 </script>
 
-<span class='d-flex px-20 align-items-end text-decoration-none' class:mv-10={lastEpisode} use:deferredLoad>
-  <div class='font-scale-24 font-weight-semi-bold glow text-muted pointer' aria-hidden='true' use:click={_click}>{opts.title}</div>
-  <div class='ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid} aria-hidden='true' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-  <div class='pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-none align-items-center justify-content-center' class:d-flex={!SUPPORTS.isAndroid} aria-hidden='true' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
-</span>
+<div class='d-flex px-15 px-md-20 align-items-center align-items-md-end text-decoration-none' class:mv-10={lastEpisode} use:deferredLoad>
+  <h2 class='m-0 font-scale-24 font-weight-semi-bold'>
+    <button type='button' class='section-title-btn bg-transparent border-0 p-0 glow text-muted pointer font-weight-semi-bold font-scale-24 text-left' aria-label={`View all ${opts.title}`} use:click={_click}>{opts.title}</button>
+  </h2>
+  {#if !SUPPORTS.isAndroid}
+    <button type='button' class='ml-auto carousel-btn font-size-12 glow text-muted pointer btn d-flex align-items-center justify-content-center border-0' aria-label={`Scroll ${opts.title} left`} title='Scroll left' use:click={() => scrollCarousel('left')}><ChevronLeft strokeWidth='3' size='2rem' /></button>
+    <button type='button' class='carousel-btn ml-10 font-size-12 glow text-muted pointer btn d-flex align-items-center justify-content-center border-0' aria-label={`Scroll ${opts.title} right`} title='Scroll right' use:click={() => scrollCarousel('right')}><ChevronRight strokeWidth='3' size='2rem' /></button>
+  {/if}
+</div>
 <div class='position-relative' class:isRSS={opts.isRSS}>
   <div class='pb-10 w-full d-flex flex-row justify-content-start gallery' use:dragScroll bind:this={scrollContainer}>
-    {#each ($preview || fakecards).slice(0, visibleLength || previewLength) as card}
-      <Card {card} variables={{...opts.variables, section: true}} />
-    {/each}
-    {#if $preview?.length}
-      <ErrorCard promise={$preview[0].data} />
+    {#if $preview && $preview.length === 0}
+      <div class='d-flex align-items-center justify-content-center w-full text-muted font-scale-14 px-20 py-30 empty-section'>
+        No items in {opts.title} right now.
+      </div>
+    {:else}
+      {#each ($preview || fakecards).slice(0, visibleLength || previewLength) as card}
+        <Card {card} variables={{...opts.variables, section: true}} />
+      {/each}
+      {#if $preview?.length}
+        <ErrorCard promise={$preview[0].data} compact={true} onRetry={retryLoad} />
+      {/if}
     {/if}
   </div>
 </div>
 
 <style>
-  .btn {
+  .section-title-btn:focus-visible,
+  .carousel-btn:focus-visible {
+    outline: 2px solid var(--tertiary-color);
+    outline-offset: 2px;
+    color: var(--dm-link-text-color-hover) !important;
+  }
+  .carousel-btn {
     border-radius: 2rem;
+    min-width: 3.6rem;
+    min-height: 3.6rem;
+    padding: 0 0.5rem;
+  }
+  .empty-section {
+    min-height: 16rem;
   }
   .gallery :global(.small-card-ct:first-child) :global(.absolute-container) {
     left: -45% !important;

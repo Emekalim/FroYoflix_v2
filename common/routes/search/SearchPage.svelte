@@ -8,6 +8,7 @@
   import { writable } from 'simple-store-svelte'
   import SectionsManager from '@/modules/sections.js'
   import ErrorCard from '@/components/cards/ErrorCard.svelte'
+  import { SearchX } from 'lucide-svelte'
 
   const items = writable([])
   export let key
@@ -16,6 +17,8 @@
   search?.subscribe((value) => $clearNow = value?.clearNow)
 
   let page = 0
+  let isLoading = false
+  let hasError = false
   items.value = []
   let container = null
   let observer = null
@@ -44,12 +47,27 @@
     })
   }
 
-  function loadSearchData () {
+  async function loadSearchData () {
     const load = $search.load || SectionsManager.createFallbackLoad()
     const nextData = load(++page, undefined, searchCleanup($search))
+    if (!nextData?.length) {
+      hasNextPage.value = false
+      return null
+    }
     $items = [...$items, ...nextData]
     requestAnimationFrame(updateRowMarkers)
-    return nextData[nextData.length - 1].data
+    const tail = nextData[nextData.length - 1]?.data
+    if (tail && typeof tail.then === 'function') {
+      try {
+        const res = await tail
+        hasError = !!res?.errors
+        return res
+      } catch {
+        hasError = true
+        return null
+      }
+    }
+    return tail
   }
   const update = debounce((event) => {
     if (!event.target.classList.contains('no-bubbles')) {
@@ -64,6 +82,8 @@
     if (!container) return
     const cachedKey = $key
     canScroll = false
+    isLoading = true
+    hasError = false
     page = 0
     items.value = []
     hasNextPage.value = true
@@ -72,7 +92,29 @@
       canScroll = false
       await loadSearchData()
     }
+    if (cachedKey === $key) isLoading = false
     canScroll = true
+  }
+
+  function retrySearch () {
+    $key = {}
+  }
+
+  function resetSearchFilters () {
+    $search = {
+      scheduleList: !!$search?.scheduleList,
+      genre: [],
+      genre_not: [],
+      tag: [],
+      tag_not: [],
+      format: [],
+      format_not: [],
+      status: [],
+      status_not: [],
+      ...(($search?.scheduleList && $search?.load) ? { load: $search.load } : { season: '', sort: '' })
+    }
+    $clearNow = true
+    $key = {}
   }
 
   async function infiniteScroll (_container) {
@@ -125,27 +167,43 @@
 
 <div class='bg-dark h-full w-full overflow-y-scroll d-flex flex-wrap flex-row root overflow-x-hidden justify-content-center align-content-start' class:mt-safe-area={!$search.fileEdit && !$status.match(/offline/i)} class:bg-very-dark={$search.fileEdit} bind:this={container} on:scroll={infiniteScroll} on:resize={updateRowMarkers}>
   <SearchBar bind:search={$search} clearNow={$clearNow} on:input={update} />
-  <div class='w-full d-grid d-md-flex flex-wrap flex-row px-40 justify-content-center align-content-start'>
+  <div class='w-full d-grid d-md-flex flex-wrap flex-row px-15 px-md-40 pb-30 justify-content-center align-content-start results-ct' aria-live='polite'>
     {#key $key}
       {#each $items as card}
         <div class='grid-card'><Card {card} variables={{...$search}} /></div>
       {/each}
       {#if $items?.length}
-        <ErrorCard promise={$items[0].data} />
+        <ErrorCard promise={$items[0].data} onRetry={retrySearch} />
+      {:else if !isLoading && !hasError}
+        <div class='empty-state d-flex flex-column align-items-center justify-content-center text-center w-full px-20 py-40 text-muted'>
+          <SearchX size='4rem' class='mb-15 opacity-75' />
+          <div class='font-scale-20 font-weight-semi-bold text-white mb-5'>No results found</div>
+          <p class='m-0 mb-20 font-scale-14'>Try adjusting or clearing your active search filters.</p>
+          <button type='button' class='btn btn-secondary' on:click={resetSearchFilters}>Reset Filters</button>
+        </div>
       {/if}
     {/key}
   </div>
 </div>
 
 <style>
+  .empty-state {
+    grid-column: 1 / -1;
+    min-height: 28rem;
+  }
   .d-grid:has(.item.small-card) {
-    grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)) !important;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr)) !important;
   }
   .d-grid:has(.card.full-card) {
-    grid-template-columns: repeat(auto-fill, minmax(52rem, 1fr)) !important;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 52rem), 1fr)) !important;
   }
   .d-grid {
-    grid-template-columns: repeat(auto-fill, minmax(36rem, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 36rem), 1fr));
+  }
+
+  .d-grid :global(.grid-card) {
+    max-width: 100%;
+    min-width: 0;
   }
 
   .d-grid :global(.first-in-row .small-card-ct  .absolute-container) {

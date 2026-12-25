@@ -250,15 +250,26 @@
 <script>
   import HomeSection from '@/routes/home/components/HomeSection.svelte'
   import Banner from '@/components/banner/Banner.svelte'
+  import { page } from '@/modules/navigation.js'
+  import { SlidersHorizontal } from 'lucide-svelte'
 </script>
 
 <div class='h-full w-full overflow-y-scroll root overflow-x-hidden'>
   <Banner data={$bannerData} />
   <div class='d-flex flex-column h-full w-full mt-15'>
-    {#each manager.sections as section, i (i)}
-      {#if !section.hide}
-        <HomeSection bind:opts={section} lastEpisode={isPreviousRSS(i)}/>
-      {/if}
-    {/each}
+    {#if manager.sections.some(section => !section.hide)}
+      {#each manager.sections as section, i (i)}
+        {#if !section.hide}
+          <HomeSection bind:opts={section} lastEpisode={isPreviousRSS(i)}/>
+        {/if}
+      {/each}
+    {:else}
+      <div class='d-flex flex-column align-items-center justify-content-center text-center px-20 py-40 text-muted'>
+        <SlidersHorizontal size='3.6rem' class='mb-15 opacity-75' />
+        <div class='font-scale-20 font-weight-semi-bold text-white mb-5'>No home sections visible</div>
+        <p class='m-0 mb-20 font-scale-14'>All Home sections are currently hidden. Customize which sections appear in Settings.</p>
+        <button type='button' class='btn btn-primary' on:click={() => page.navigateTo(page.SETTINGS)}>Open Settings</button>
+      </div>
+    {/if}
   </div>
 </div>

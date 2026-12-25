@@ -245,11 +245,13 @@
   }
 </script>
 
-<span class='d-flex px-20 align-items-end text-decoration-none'>
-  <div class='font-scale-24 font-weight-semi-bold glow text-muted pointer' aria-hidden='true' use:click={openSection}>{title}</div>
-  <div class='ml-auto pr-5 pl-5 font-size-12 glow text-muted pointer btn d-flex align-items-center justify-content-center' aria-hidden='true' use:click={() => scroll('left')}><ChevronLeft strokeWidth='3' size='2rem' /></div>
-  <div class='pr-5 pl-5 ml-10 font-size-12 glow text-muted pointer btn d-flex align-items-center justify-content-center' aria-hidden='true' use:click={() => scroll('right')}><ChevronRight strokeWidth='3' size='2rem' /></div>
-</span>
+<div class='d-flex px-15 px-md-20 align-items-center align-items-md-end text-decoration-none'>
+  <h2 class='m-0 font-scale-24 font-weight-semi-bold'>
+    <button type='button' class='section-title-btn bg-transparent border-0 p-0 glow text-muted pointer font-weight-semi-bold font-scale-24 text-left' aria-label={`View all ${title}`} use:click={openSection}>{title}</button>
+  </h2>
+  <button type='button' class='ml-auto carousel-btn font-size-12 glow text-muted pointer btn d-flex align-items-center justify-content-center border-0' aria-label={`Scroll ${title} left`} title='Scroll left' use:click={() => scroll('left')}><ChevronLeft strokeWidth='3' size='2rem' /></button>
+  <button type='button' class='carousel-btn ml-10 font-size-12 glow text-muted pointer btn d-flex align-items-center justify-content-center border-0' aria-label={`Scroll ${title} right`} title='Scroll right' use:click={() => scroll('right')}><ChevronRight strokeWidth='3' size='2rem' /></button>
+</div>
 
 <div class='position-relative'>
   <div class='pb-10 w-full d-flex flex-row justify-content-start gallery' use:dragScroll bind:this={scrollContainer}>
@@ -276,8 +278,22 @@
 </div>
 
 <style>
-  .btn {
+  .section-title-btn:focus-visible,
+  .carousel-btn:focus-visible {
+    outline: 2px solid var(--tertiary-color);
+    outline-offset: 2px;
+    color: var(--dm-link-text-color-hover) !important;
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .glow:hover {
+      color: var(--dm-link-text-color-hover) !important;
+    }
+  }
+  .carousel-btn {
     border-radius: 2rem;
+    min-width: 3.6rem;
+    min-height: 3.6rem;
+    padding: 0 0.5rem;
   }
   .gallery {
     overflow-x: scroll;

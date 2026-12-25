@@ -8,8 +8,29 @@
   import { cache, caches } from '@/modules/cache.js'
   import Helper from '@/modules/helper.js'
 
+  const VALID_MEDIA_FORMATS = new Set(['TV', 'TV_SHORT', 'MOVIE', 'SPECIAL', 'OVA', 'ONA', 'MUSIC'])
+
+  function sanitiseScheduleFormats (formats) {
+    if (!Array.isArray(formats)) return undefined
+    const mapped = formats
+      .map(format => (format === 'TV Shows' ? 'TV' : format === 'Movies' ? 'MOVIE' : format))
+      .filter(format => VALID_MEDIA_FORMATS.has(format))
+    return mapped.length ? [...new Set(mapped)] : undefined
+  }
+
+  function createInitialScheduleSearch () {
+    const cached = cache.getEntry(caches.HISTORY, 'lastSchedule')
+    const base = cached || { scheduleList: true, format: [], format_not: [], genre: [], genre_not: [], tag: [], tag_not: [], status: [], status_not: [] }
+    return {
+      ...base,
+      scheduleList: true,
+      format: Array.isArray(base.format) ? base.format.filter(format => format !== 'Anime') : [],
+      format_not: Array.isArray(base.format_not) ? base.format_not.filter(format => format !== 'Anime') : []
+    }
+  }
+
   const key = writable({})
-  const search = writable(cache.getEntry(caches.HISTORY, 'lastSchedule') || { scheduleList: true, format: ['Anime'], format_not: [], genre: [], genre_not: [], tag: [], tag_not: [], status: [], status_not: [] })
+  const search = writable(createInitialScheduleSearch())
   search.subscribe(value => {
     const searched = { ...value }
     delete searched.load
@@ -37,8 +58,20 @@
       ids = ids.filter(({ id, idMal }) => Helper.isAniAuth() ? variables.hideMyAnime ? !userIds.includes(id) : userIds.includes(id) : variables.hideMyAnime ? !userIds.includes(idMal) : userIds.includes(idMal))
     }
     
-    // Query AniList for anime schedule
-    const res = await anilistClient.searchAllIDS({ id: ids.map(({ id }) => id).filter(Boolean), ...SectionsManager.sanitiseObject(variables), page: 1, perPage: 50 })
+    // Query AniList for anime schedule (omit format when empty or 'Anime' since searchIDS already scopes to type: ANIME)
+    const queryVariables = SectionsManager.sanitiseObject(variables)
+    const rawFormats = Array.isArray(queryVariables.format) ? queryVariables.format : []
+    if (!rawFormats.length || rawFormats.includes('Anime')) {
+      delete queryVariables.format
+    } else {
+      const mappedFormats = sanitiseScheduleFormats(rawFormats)
+      if (mappedFormats) queryVariables.format = mappedFormats
+      else delete queryVariables.format
+    }
+    const mappedFormatNot = sanitiseScheduleFormats(queryVariables.format_not)
+    if (mappedFormatNot) queryVariables.format_not = mappedFormatNot
+    else delete queryVariables.format_not
+    const res = await anilistClient.searchAllIDS({ id: ids.map(({ id }) => id).filter(Boolean), ...queryVariables, page: 1, perPage: 50 })
     if (!res?.data && res?.errors) throw res.errors[0]
     results.data.Page.media = results.data.Page.media.concat(res.data.Page.media)
     
