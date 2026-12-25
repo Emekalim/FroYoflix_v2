@@ -229,6 +229,21 @@ console.log('--- MovieParser Tests ---\n')
 
 const movieTests = [
   {
+    filename: 'The.Invite.2026.1080p.WEBRip.x264.AAC5.1-[YTS.GG - YTS.BZ].mp4',
+    expect: { mediaType: 'movie', title: 'The Invite', year: 2026 },
+    description: 'AAC channel count does not become a sequel number',
+  },
+  {
+    filename: 'Orbit.2.2024.2160p.WEB-DL.DDP5.1.mkv',
+    expect: { mediaType: 'movie', title: 'Orbit 2', year: 2024 },
+    description: 'Preserve real sequel numbers when removing surround sound tags',
+  },
+  {
+    filename: 'Orbit.2024.1080p.BluRay.DTS.7.1.mkv',
+    expect: { mediaType: 'movie', title: 'Orbit', year: 2024 },
+    description: 'Separated audio codec and channel count',
+  },
+  {
     filename: 'Inception.2010.1080p.BluRay.mkv',
     expect: {
       mediaType: 'movie',

@@ -17,6 +17,7 @@ import Updater from './updater/index.js'
 import Dialog from './dialog.js'
 import Debug from './debugger.js'
 import { Transcoder } from './transcoder.js'
+import { cleanDump, scanLibraryFiles, missingLibraryFiles, moveLibraryFile, verifyOrphanDownload } from './libraryFiles.js'
 import { registerSearchEngineHandlers } from './search-engine/index.js'
 import { CastSenderService } from './cast/service.js'
 
@@ -407,61 +408,14 @@ export default class App {
       return true
     })
 
-    ipcMain.handle('library:scan', async (_event, { path: scanPath, recursive = true }) => {
-      const results = []
-      if (!scanPath) return results
-
-      const walk = async (targetPath) => {
-        let entries = []
-        try {
-          entries = await fs.promises.readdir(targetPath, { withFileTypes: true })
-        } catch {
-          return
-        }
-        for (const entry of entries) {
-          const fullPath = join(targetPath, entry.name)
-          let stats
-          try {
-            stats = await fs.promises.stat(fullPath)
-          } catch {
-            continue
-          }
-          const payload = {
-            path: fullPath,
-            name: entry.name,
-            type: entry.isDirectory() ? 'directory' : 'file',
-            size: stats.size,
-            mtime: stats.mtimeMs
-          }
-          results.push(payload)
-          if (recursive && entry.isDirectory()) await walk(fullPath)
-        }
-      }
-
-      await walk(scanPath)
-      return results
+    ipcMain.handle('library:scan', (_event, options) => scanLibraryFiles(options))
+    ipcMain.handle('library:missing', (_event, paths) => missingLibraryFiles(paths))
+    ipcMain.handle('library:cleanDump', (event, { rootPath, extras }) => {
+      if (event.sender !== this.mainWindow.webContents) throw new Error('Unexpected cleanup request')
+      return cleanDump(rootPath, extras ? path => shell.trashItem(path) : null)
     })
-
-    ipcMain.handle('library:move', async (_event, { src, dest }) => {
-      if (!src || !dest) throw new Error('library:move requires src and dest')
-      await fs.promises.mkdir(dirname(dest), { recursive: true })
-      try {
-        await fs.promises.rename(src, dest)
-      } catch (error) {
-        if (error?.code !== 'EXDEV') throw error
-        const tmpDest = `${dest}.tmp_froyo`
-        await fs.promises.copyFile(src, tmpDest)
-        const [srcStat, tmpStat] = await Promise.all([fs.promises.stat(src), fs.promises.stat(tmpDest)])
-        if (srcStat.size !== tmpStat.size) {
-          await fs.promises.rm(tmpDest, { force: true })
-          throw new Error(`Cross-device library move verification failed for ${src}`)
-        }
-        await fs.promises.rename(tmpDest, dest)
-        await fs.promises.rm(src, { force: true, recursive: true })
-      }
-      const stats = await fs.promises.stat(dest)
-      return { path: dest, size: stats.size, mtime: stats.mtimeMs }
-    })
+    ipcMain.handle('library:move', (_event, options) => moveLibraryFile(options))
+    ipcMain.handle('library:verifyOrphan', (_event, options) => verifyOrphanDownload(options))
 
     ipcMain.handle('library:hash', async (_event, { path: filePath }) => {
       if (!filePath) return null

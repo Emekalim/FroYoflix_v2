@@ -1,4 +1,6 @@
 <script>
+  import { activeInfoHashes, incomingItems } from '@/modules/library/downloads.js'
+  import { incomingMedia, resolveIncomingMedia } from '@/modules/library/incomingMedia.js'
   import { cache } from '@/modules/cache.js'
   import { getCanonicalTitle } from '@/modules/library/pathSanitizer.js'
   import { libraryRepository, libraryVersion } from '@/modules/library/LibraryRepository.js'
@@ -15,6 +17,7 @@
   export let key
 
   let results = []
+  let visibleCount = 48
   let filters = search.value
 
   const posterCards = new Map()
@@ -118,7 +121,7 @@
   async function ensurePosterMedia(item) {
     const media = item?.media || item?.mediaSnapshot
     const mediaId = media?.id || item?.mediaId || item?.itemId
-    if (!mediaId || hydratedMediaIds.has(mediaId)) return
+    if (!mediaId || hydratedMediaIds.has(mediaId) || (hasPoster(media) && !isPlaceholderMedia(media))) return
     hydratedMediaIds.add(mediaId)
     if (media) await cache.updateMedia([media])
     try {
@@ -131,7 +134,12 @@
       } else if (providerId === 'tmdb') {
         fetched = await recoverTmdbMedia(item)
       }
-      if (fetched && item?.itemId) {
+      if (item.libraryShow) {
+        // A grouped card has no durable item of its own. Keep its episodes
+        // together and store the artwork on the lead episode.
+        const episode = item.preferredEpisodeItem
+        if (episode) await libraryRepository.saveMediaSnapshot(episode.itemId, fetched || buildPlaceholderMedia(item, providerId))
+      } else if (fetched && item?.itemId) {
         await libraryRepository.resolveImportedItemMetadata(item.itemId, {
           provider: providerId,
           mediaId: fetched.id,
@@ -182,21 +190,30 @@
     playLibraryItem(item)
   }
 
-  function mapIncomingTorrent(torrent) {
-    return {
-      itemId: `incoming:${torrent.infoHash}`,
-      infoHash: torrent.infoHash,
-      canonicalTitle: torrent.name,
-      mediaType: 'unknown',
-      statusSummary: 'incoming',
-      preferredFile: null,
-      subtitles: [],
-      watch: null,
-    }
+  function matchesIncoming(item, query) {
+    return !query || [item.canonicalTitle, item.releaseName].some(text => text?.toLowerCase().includes(query))
   }
 
   function refreshResults() {
-    const repoResults = libraryRepository.listItems({
+    const query = String(filters.title || '').trim().toLowerCase()
+    resolveIncomingMedia([$loadedTorrent, ...$stagingTorrents, ...$seedingTorrents])
+    const incoming = incomingItems($loadedTorrent, $stagingTorrents, $seedingTorrents, $incomingMedia)
+    if (filters.section === 'incoming' || ['incoming', 'streaming'].includes(filters.status)) {
+      results = incoming
+        .filter(item => matchesIncoming(item, query) &&
+          (!filters.mediaType || item.mediaType === filters.mediaType) &&
+          (!filters.status || filters.status === 'incoming' || (filters.status === 'streaming' && item.streaming)))
+      return
+    }
+    // A download that resolves to a movie or show is listed with the library,
+    // but its files stay protected until the torrent client releases them.
+    const section = { movies: 'movie', shows: 'tv' }[filters.section]
+    const downloads = filters.status || filters.subtitles === 'yes' || filters.watchState || filters.season || (filters.section && !section)
+      ? []
+      : incoming.filter(item => ['movie', 'tv'].includes(item.mediaType) && matchesIncoming(item, query) &&
+        (!filters.mediaType || item.mediaType === filters.mediaType) && (!section || item.mediaType === section))
+    const active = activeInfoHashes($loadedTorrent, $stagingTorrents, $seedingTorrents)
+    results = downloads.concat(libraryRepository.listItems({
       section: filters.section || undefined,
       query: filters.title || '',
       mediaType: filters.mediaType || undefined,
@@ -205,25 +222,7 @@
       watchState: filters.watchState || undefined,
       season: filters.season || undefined,
       sort: filters.sort || 'recent',
-    })
-    const incoming = [
-      ...($loadedTorrent?.infoHash ? [$loadedTorrent] : []),
-      ...$stagingTorrents,
-      ...$seedingTorrents.filter((torrent) => torrent.incomplete),
-    ]
-      .filter(Boolean)
-      .map(mapIncomingTorrent)
-
-    if (filters.section === 'incoming' || filters.status === 'incoming') {
-      const query = String(filters.title || '').trim().toLowerCase()
-      const filteredIncoming = incoming.filter((item) => !query || item.canonicalTitle?.toLowerCase().includes(query))
-      results = filters.section === 'incoming'
-        ? filteredIncoming
-        : [...filteredIncoming, ...repoResults]
-      return
-    }
-
-    results = repoResults
+    }).filter(item => item.statusSummary !== 'unmatched' || !active.has(item.preferredFile?.torrentInfoHash?.toLowerCase())))
   }
 
   function syncFilters() {
@@ -231,21 +230,26 @@
   }
 
   const invalidate = debounce(() => {
+    visibleCount = 48
     $key = {}
     syncFilters()
-    refreshResults()
   }, 150)
 
   $: filters = $search
   $: {
     $libraryVersion
-    $loadedTorrent
-    $stagingTorrents
-    $seedingTorrents
     filters
     refreshResults()
   }
-  $: results
+  $: {
+    $loadedTorrent
+    $stagingTorrents
+    $seedingTorrents
+    $incomingMedia
+    refreshResults()
+  }
+  $: visibleResults = results.slice(0, visibleCount)
+  $: visibleResults
     .filter((item) => usePosterCard(item) || shouldShowLoadingCard(item))
     .forEach((item) => { ensurePosterMedia(item) })
 </script>
@@ -272,6 +276,7 @@
           <option value=''>All</option>
           <option value='imported'>Imported</option>
           <option value='incoming'>Incoming</option>
+          <option value='streaming'>Streaming</option>
           <option value='missing'>Missing</option>
           <option value='unmatched'>Unmatched</option>
         </select>
@@ -305,7 +310,7 @@
   <div class='px-20 py-20 results-grid'>
     {#key $key}
       {#if results.length}
-        {#each results as item (item.itemId || item.fileId)}
+        {#each visibleResults as item (item.itemId || item.fileId)}
           {#if usePosterCard(item)}
             <LibraryPosterItem
               {item}
@@ -322,6 +327,9 @@
             <LibraryCard {item} />
           {/if}
         {/each}
+        {#if visibleCount < results.length}
+          <button type="button" class="btn btn-secondary" on:click={() => visibleCount += 48}>Show more ({results.length - visibleCount} remaining)</button>
+        {/if}
       {:else}
         <div class='text-muted px-20 py-40 w-full'>No library results match the current filters.</div>
       {/if}

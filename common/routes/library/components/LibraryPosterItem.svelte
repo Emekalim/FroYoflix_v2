@@ -11,5 +11,5 @@
 
 <div class="library-poster-item mr-15 position-relative" on:contextmenu|preventDefault|stopPropagation={() => itemMenu?.openMenu()}>
   <LibraryItemMenu bind:this={itemMenu} {item} overlay={true} />
-  <Card {card} {variables} />
+  <Card {card} variables={{ ...variables, library: true }} />
 </div>

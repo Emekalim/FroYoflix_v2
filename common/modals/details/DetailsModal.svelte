@@ -116,7 +116,9 @@
       episode: isMovie ? null : episode,
     };
   }
-  $: media = mediaCache.value[view?.id] || view;
+  // Library snapshots survive offline restarts and provider ID collisions.
+  // Recommendation updates must not clear the movie and restart its requests.
+  $: media = libraryItemId ? view : mediaCache.value[view?.id] || view;
   $: selectedLibraryItem = libraryItemId ? resolveLibraryItem(libraryItemId) : null;
   $: {
     if (media && (!staticMedia || staticMedia?.id !== media?.id)) {
@@ -131,10 +133,12 @@
       appliedSeasonHintKey = seasonHintKey;
     }
   }
-  mediaCache.subscribe((value) => {
-    if (value && JSON.stringify(value[media?.id]) !== JSON.stringify(media))
-      media = value[media?.id];
+  const unsubscribeMedia = mediaCache.subscribe((value) => {
+    const next = value?.[media?.id];
+    if (!libraryItemId && next && JSON.stringify(next) !== JSON.stringify(media))
+      media = next;
   });
+  onDestroy(unsubscribeMedia);
 
   // Fetch TMDB TV details when TMDB TV show opens to get accurate episode count
   $: if (
@@ -479,14 +483,8 @@
     );
   }
 
-  let episodeList = [];
-  let episodeLoad;
-  let seasonFilter = 1; // Default to season 1 for TMDB TV shows
-  $: if (episodeLoad) {
-    episodeLoad.then((episodes) => {
-      episodeList = episodes;
-    });
-  }
+  let episodeList = null;
+  let seasonFilter = 1;
 
   let resizeObserver;
   let leftColumn, rightColumn;
@@ -875,7 +873,7 @@
             {/if}
             <div class="col-lg-5 col-12 d-lg-none flex-column mt-20">
               <EpisodeList
-                bind:episodeList
+                {episodeList}
                 mobileList={true}
                 media={staticMedia}
                 localAvailability={libraryShow?.seasons || null}
@@ -1030,7 +1028,7 @@
             />
           </button>
           <EpisodeList
-            bind:episodeLoad
+            bind:episodeList
             media={staticMedia}
             localAvailability={libraryShow?.seasons || null}
             {episodeOrder}

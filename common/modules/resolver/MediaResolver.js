@@ -76,6 +76,7 @@ export class MediaResolver {
                     mediaType: 'anime', // Default fallback
                     provider: 'unknown',
                     failed: true,
+                    retryable: Boolean(error?.retryable),
                 })
             }
         }

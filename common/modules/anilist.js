@@ -841,7 +841,10 @@ class AnilistClient {
 
   /** @param {import('./al.js').Media} media */
   title(media) {
-    const cachedMedia = mediaCache.value[media?.id || media] || media
+    // A TMDB snapshot can share its numeric ID with a different AniList title.
+    const cachedMedia = media?.source === 'TMDB' && media.title
+      ? media
+      : mediaCache.value[media?.id || media] || media
     const preferredTitle = cachedMedia?.title?.userPreferred
     if (alToken) return preferredTitle
     if (settings.value.titleLang === 'romaji') return cachedMedia?.title?.romaji || preferredTitle

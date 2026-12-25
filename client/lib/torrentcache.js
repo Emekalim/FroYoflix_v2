@@ -29,6 +29,10 @@ export default class Cache {
       for (const [key, value] of Object.entries(bencode.decode(data))) {
         if (!(key in parsed)) customFields[key] = value
       }
+      // Bencode decodes strings as bytes. Filesystem APIs need a path string.
+      if (customFields._froyoPath instanceof Uint8Array) {
+        customFields._froyoPath = new TextDecoder().decode(customFields._froyoPath)
+      }
       const { announce, urlList, ...safeParsed } = { ...parsed, ...customFields }
       return safeParsed
     } catch {

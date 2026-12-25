@@ -9,7 +9,38 @@
 
 This document tracks technical hurdles, their root causes, and implemented solutions.
 
+## Development checks on 2026-12-24
+
+- **BLOCKED** — Trakt returned HTTP 403 for search, trending, mapper and ID lookup in `common/modules/providers/__tests__/run-all.mjs:75–79`. Using `node --env-file=.env` resolved the missing configuration errors from plain Node. The four live requests still failed.
+- **BLOCKED** — ESLint 9 (`package.json:23`) cannot find a flat configuration. Legacy mode fails to load the Svelte configuration in `.eslintrc:21` with a circular reference. Targeted checks with explicit rules and `--no-config-lookup` passed for the JavaScript files changed during library indexing.
+
+- **BLOCKED** — The AnimeTosho extension returned HTTP 429 on desktop startup across restarts (`common/modules/extensions/manager.js:361`). The local Library scan and player remained available.
+
 ## ✅ Resolved Issues
+
+### The Invite missing from Library while playing (2026-12-24)
+
+**RESOLVED** — `GeneralMatcher.match` turned TMDB request failures into a `null` match, so ingest stored a matchable file as unmatched (`common/modules/resolver/matchers/GeneralMatcher.js:34–40,66–68`). The resolver now marks those failures retryable and ingest leaves the file for the next scan (`common/modules/resolver/index.js:77–89,116`, `common/modules/library/LibraryIngest.js:671`). Unchanged unmatched files outside Dump were never retried. They are now (`common/modules/library/LibraryIngest.js:722–724`). The resolver also searched TMDB three times per file, once per threshold. It now scores each parse once. A live run matched `The.Invite.2026.1080p.WEBRip…mp4` to TMDB 950028 with a score of 65.
+
+**RESOLVED** — An active torrent appeared only as a release name under Incoming Downloads. Movies and Shows now include downloads whose names match one catalog title (`common/modules/library/incomingMedia.js`, `common/routes/library/LibraryPage.svelte:41`, `common/routes/library/LibrarySearch.svelte:211`). Unmatched records for torrents the client still holds are hidden from manual matching.
+
+**RESOLVED** — `.froyo/incoming/683c8e8f…` holds a complete copy of The Invite, but the torrent client no longer tracks it and `.froyo/cache` has no metadata for it. `verifyOrphanDownload` now admits orphaned incoming folders only when `.froyo/cache/<hash>` is absent, every file is settled (`mtime` age >= 10 minutes), no large file is sparsely allocated, and zero-region sampling passes (`electron/src/main/libraryFiles.js:70`, `electron/src/main/app.js:395`, `common/modules/library/LibraryIngest.js:603,800,920`). Covered by unit test `common/modules/library/__tests__/indexing.test.mjs`.
+
+### Kotonoha no Niwa details panel (2026-12-24)
+
+**RESOLVED** — The movie header and recommendations loaded, but the right panel stayed blank. Waiting for every external episode lookup caused failed requests to reject the whole list. Polling for a nonempty mobile list could wait forever. The compiled component reproduced both failures with mocked providers. The loader now displays known movie details immediately, handles failed episode requests and ignores stale results when switching titles (`common/modals/details/components/EpisodeList.svelte:102,264–301`, `common/modals/details/episodeDetails.js:27`). Verified the 46-minute movie card in Electron after reloading the app.
+
+### Dump sorting and library posters (2026-12-24)
+
+**RESOLVED** — Comparing size and modification time alone skipped previously unmatched releases. Update Library now retries them when the Dump resolver changes (`common/modules/library/LibraryIngest.js:706`). The original filename-only match missed language tracks in Subs folders. Grouping tracks by release and tracking their origin also recovers late subtitles (`common/modules/library/LibraryIngest.js:609,688`).
+
+**RESOLVED** — Newly imported cards could throw while reading `format` after restarting Electron. The shared cache had no entry for some local snapshots. Library posters now use their normalized stored metadata directly (`common/components/cards/SmallCard.svelte:27`, `common/routes/library/components/LibraryPosterItem.svelte:14`, `common/modules/library/LibraryRepository.js:87`).
+
+### Library indexing and incomplete downloads (2026-12-24)
+
+**RESOLVED** — A section cache still left each cold item lookup scanning cloned records. Keyed lookup and transactional writes now avoid those repeated traversals (`common/modules/library/LibraryRepository.js:353,740`, `common/modules/cache.js:604`). Checking only the Refresh button's skip list also missed full rebuilds and stopped partial torrents. The shared import guard now checks completion and active ownership before scanning or moving incoming files (`common/modules/library/LibraryIngest.js:588,774`).
+
+**RESOLVED** — Selecting a newly imported movie repeatedly fetched recommendations. Recommendation cache writes cleared the active selection when its ID was absent, and an overlapping AniList ID could display another title. The details view now keeps the local snapshot and title lookup respects TMDB metadata (`common/modals/details/DetailsModal.svelte:116–131`, `common/modules/anilist.js:843–848`). Verified local playback after restarting the desktop build.
 
 ### Fresh builds failed after the Matroska dependencies were removed from npm
 
