@@ -318,10 +318,13 @@
   css="z-105 m-0 p-0 modal-soft-ellipse"
   innerCss="m-0 p-0"
   showModal={$modal[modal.UPDATE_PROMPT]}
-  close={() => {}}
+  close={() => {
+    if (!updating) handleRemindLater();
+  }}
   id={modal.UPDATE_PROMPT}
+  ariaLabelledby="update-modal-title"
 >
-  <p class="mt-20 px-20 px-md-40 overflow-y-auto">
+  <div class="mt-20 px-20 px-md-40 overflow-y-auto">
     {#await getChangelog(activeUpdateVersion || latestVersion)}
       <ChangelogSk />
     {:then changelog}
@@ -333,6 +336,7 @@
       <div class="row px-md-20 position-relative">
         <div class="text-muted w-full mt-30 mt-md-0">
           <h3
+            id="update-modal-title"
             class="font-weight-bold text-white title font-scale-34 d-flex mb-5"
           >
             <BadgeAlert class="mr-20 block-scale-43" strokeWidth="2" /> {getTitle()}
@@ -351,7 +355,8 @@
             {getDescription()}
           </div>
           <div
-            class="mt-20"
+            class="mt-20 text-danger"
+            role="alert"
             class:d-none={
               SUPPORTS.isAndroid ||
               electronState.phase !== UPDATE_PHASES.ERROR ||
@@ -365,15 +370,17 @@
             checking out the <a
               class="custom-link"
               href="https://github.com/Emekalim/FroYoflix_v2/releases/latest"
-              target="_blank">past release notes</a
+              target="_blank"
+              rel="noopener noreferrer">past release notes</a
             >.
           </div>
           <div class:mt-20={!isLesser}>
-            Consider <span
-	              class="custom-link"
-	              use:click={() =>
-	                IPC.emit("open", "https://buymeacoffee.com/afrankperspective")}
-	              >buying me a coffee</span
+            Consider <button
+              type="button"
+              class="custom-link bg-transparent border-0 p-0 d-inline"
+              on:click={() =>
+                IPC.emit("open", "https://buymeacoffee.com/afrankperspective")}
+              >buying me a coffee</button
             > to help support future FroYo development.
           </div>
           <hr class="my-20" />
@@ -384,15 +391,16 @@
         </div>
       </div>
       <div class="mt-20">
-        <span
-          class="custom-link font-weight-bold d-flex"
+        <button
+          type="button"
+          class="custom-link bg-transparent border-0 p-0 font-weight-bold d-flex align-items-center"
           class:d-none={!changelog?.entry?.url}
-          use:click={() =>
+          on:click={() =>
             IPC.emit(
               "open",
               electronState.releaseNotesUrl || changelog.entry.url,
             )}
-          >View on GitHub <ExternalLink class="ml-10" size="1.8rem" /></span
+          >View on GitHub <ExternalLink class="ml-10" size="1.8rem" /></button
         >
       </div>
       <div class="mt-20 font-italic" class:d-none={!SUPPORTS.isAndroid}>
@@ -404,8 +412,8 @@
     {:catch e}
       <ChangelogSk />
     {/await}
-  </p>
-  <div class="mt-auto border-top px-40">
+  </div>
+  <div class="mt-auto border-top px-20 px-md-40">
     {#if !SUPPORTS.isAndroid && electronState.phase === UPDATE_PHASES.AVAILABLE}
       <div class="d-flex my-20 flex-column-reverse flex-md-row font-enlarge-14">
         <button
@@ -438,6 +446,7 @@
         <button
           class="btn btn-secondary update-button position-relative overflow-hidden border-0 text-dark font-weight-bold ml-md-auto rounded-2 w-full py-10 h-auto py-md-2 w-md-auto px-md-30"
           type="button"
+          aria-busy={updating}
           disabled={SUPPORTS.isAndroid ? androidUpdating : getPrimaryLabel().includes("...")}
           on:click={confirm}
           style={activeProgress > 0

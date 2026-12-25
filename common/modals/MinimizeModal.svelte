@@ -29,9 +29,9 @@
   }
 </script>
 
-<SoftModal class='m-0 w-600 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 py-30 pl-30 pr-30 mx-20 scrollbar-none' css='z-110 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={$modal[modal.MINIMIZE_PROMPT]} {close} id={modal.MINIMIZE_PROMPT}>
-  <button type='button' class='btn btn-square ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-30' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
-  <p class='my-0 text-center text-white font-scale-24 font-weight-semi-bold'>Minimize or Exit?</p>
+<SoftModal class='m-0 w-600 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 py-30 px-20 px-sm-30 mx-20 scrollbar-none' css='z-110 m-0 p-0 modal-soft-ellipse' innerCss='m-0 p-0' showModal={$modal[modal.MINIMIZE_PROMPT]} {close} id={modal.MINIMIZE_PROMPT} ariaLabelledby='minimize-modal-title'>
+  <button type='button' class='btn btn-square ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mt-15' aria-label='Close dialog' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+  <h2 id='minimize-modal-title' class='my-0 text-center text-white font-scale-24 font-weight-semi-bold'>Minimize or Exit?</h2>
   <p class='mt-1 text-center text-wrap'>Minimizing keeps FroYo running in the {VERSION.platform !== 'darwin' ? 'system tray' : 'dock and menu bar'} to continue receiving notifications and seeding torrents.</p>
   <div class='mb-20 modal-body d-flex flex-column justify-content-center align-items-center'>
     <div class='custom-switch'>
@@ -39,8 +39,8 @@
       <label for='remember-choice'>{'Don\'t ask again'}</label>
     </div>
   </div>
-  <div class='mt-20 d-flex justify-content-center w-auto'>
-    <button type='button' class='btn btn-primary mr-10 d-flex justify-content-center align-items-center w-130' on:click={minimizeTray}>
+  <div class='mt-20 d-flex flex-wrap gap-10 justify-content-center w-auto'>
+    <button type='button' class='btn btn-primary d-flex justify-content-center align-items-center w-130' on:click={minimizeTray}>
       <Minimize2 size='1.7rem' />
       <span class='ml-10 mr-5'>Minimize</span>
     </button>

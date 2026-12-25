@@ -86,8 +86,21 @@
 </script>
 
 <script>
+  let confirmDropId = null
+
   function close() {
+    confirmDropId = null
     modal.close(modal.PROFILE);
+  }
+
+  function handleRemoveClick(profile) {
+    const profileId = profile.viewer?.data?.Viewer?.id
+    if (confirmDropId === profileId) {
+      confirmDropId = null
+      dropProfile(profile)
+    } else {
+      confirmDropId = profileId
+    }
   }
 </script>
 
@@ -96,39 +109,46 @@
   bind:showModal={$modal[modal.PROFILE]}
   {close}
   id={modal.PROFILE}
+  ariaLabelledby="profiles-modal-title"
 >
-  <div class="d-flex justify-content-end align-items-start w-auto">
+  <div class="d-flex justify-content-between align-items-center w-auto mb-10">
+    <h2 id="profiles-modal-title" class="font-size-18 font-weight-bold text-white m-0">
+      {!$currentProfile && $profiles.length <= 0 ? "Log In" : "Profiles"}
+    </h2>
     <button
       type="button"
       class="btn btn-square d-flex align-items-center justify-content-center"
+      aria-label="Close profiles"
       use:click={close}><X size="1.7rem" strokeWidth="3" /></button
     >
   </div>
   <div class="d-flex flex-column align-items-center">
     {#if $currentProfile}
-      <SmartImage
-        class="h-150 rounded-circle"
-        images={[
-          $currentProfile.viewer.data.Viewer["avatar"]?.large,
-          $currentProfile.viewer.data.Viewer["avatar"]?.medium,
-          $currentProfile.viewer.data.Viewer["picture"],
-          "./404_square.png",
-        ]}
-        title="Current Profile"
-      />
-      <img
-        class="h-3 auth-icon rounded-circle"
-        src={isAniProfile($currentProfile)
-          ? "./anilist_icon.png"
-          : "./myanimelist_icon.png"}
-        alt={isAniProfile($currentProfile)
-          ? "Logged in with AniList"
-          : "Logged in with MyAnimeList"}
-        title={isAniProfile($currentProfile)
-          ? "Logged in with AniList"
-          : "Logged in with MyAnimeList"}
-      />
-      <p class="font-size-18 font-weight-bold">
+      <div class="position-relative d-inline-flex align-items-center justify-content-center">
+        <SmartImage
+          class="h-150 w-150 rounded-circle"
+          images={[
+            $currentProfile.viewer.data.Viewer["avatar"]?.large,
+            $currentProfile.viewer.data.Viewer["avatar"]?.medium,
+            $currentProfile.viewer.data.Viewer["picture"],
+            "./404_square.png",
+          ]}
+          title="Current Profile"
+        />
+        <img
+          class="auth-icon current-auth-icon rounded-circle"
+          src={isAniProfile($currentProfile)
+            ? "./anilist_icon.png"
+            : "./myanimelist_icon.png"}
+          alt={isAniProfile($currentProfile)
+            ? "Logged in with AniList"
+            : "Logged in with MyAnimeList"}
+          title={isAniProfile($currentProfile)
+            ? "Logged in with AniList"
+            : "Logged in with MyAnimeList"}
+        />
+      </div>
+      <p class="font-size-18 font-weight-bold mt-10">
         {$currentProfile.viewer.data.Viewer.name}
       </p>
     {/if}
@@ -141,109 +161,130 @@
     </div>
   {/if}
   <div class="d-flex flex-column align-items-start">
-    {#each $profiles as profile}
-      <button
-        type="button"
+    {#each $profiles as profile (profile.viewer.data.Viewer.id)}
+      {@const profileId = profile.viewer.data.Viewer.id}
+      {@const profileName = profile.viewer.data.Viewer.name}
+      {@const confirmingRemove = confirmDropId === profileId}
+      <div
+        role="group"
+        aria-label="Profile {profileName}"
         class="profile-item {profile.reauth
           ? `authenticate`
-          : ``} box text-left pointer border-0 d-flex align-items-center justify-content-between position-relative flex-wrap z-1"
-        data-toggle="tooltip"
-        data-placement="top"
-        data-title="Switch to Profile: {profile.viewer.data.Viewer.name}"
-        class:not-reactive={!$reactive}
-        use:click={() => switchProfile(profile)}
+          : ``} box border-0 d-flex align-items-center justify-content-between position-relative flex-wrap z-1"
       >
-        <div class="d-flex align-items-center flex-wrap">
-          <SmartImage
-            class="h-50 w-50 ml-10 mt-5 mb-5 mr-10 rounded-circle bg-transparent"
-            images={[
-              profile.viewer.data.Viewer.avatar?.large,
-              profile.viewer.data.Viewer.avatar?.medium,
-              profile.viewer.data.Viewer.picture,
-              "./404_square.png",
-            ]}
-          />
-          <img
-            class="ml-5 auth-icon rounded-circle"
-            src={isAniProfile(profile)
-              ? "./anilist_icon.png"
-              : "./myanimelist_icon.png"}
-            alt={isAniProfile(profile)
-              ? "Logged in with AniList"
-              : "Logged in with MyAnimeList"}
-            title={isAniProfile(profile)
-              ? "Logged in with AniList"
-              : "Logged in with MyAnimeList"}
-          />
-          <p class="text-wrap">{profile.viewer.data.Viewer.name}</p>
-        </div>
-        <div class="controls d-flex align-items-center flex-wrap ml-10">
-          <button
-            type="button"
-            tabindex="-1"
-            class="position-absolute profile-safe-area top-0 right-0 h-full w-100 bg-transparent border-0 shadow-none not-reactive"
-            use:click={() => {}}
-          />
-          {#if !profile.reauth}
+        <button
+          type="button"
+          class="profile-switch bg-transparent border-0 text-left text-white pointer d-flex align-items-center flex-grow-1 p-0"
+          data-toggle="tooltip"
+          data-placement="top"
+          data-title="Switch to Profile: {profileName}"
+          aria-label="Switch to profile {profileName}"
+          class:not-reactive={!$reactive}
+          use:click={() => {
+            confirmDropId = null
+            switchProfile(profile)
+          }}
+        >
+          <span class="position-relative d-inline-flex align-items-center flex-shrink-0">
+            <SmartImage
+              class="h-50 w-50 ml-10 mt-5 mb-5 mr-10 rounded-circle bg-transparent"
+              images={[
+                profile.viewer.data.Viewer.avatar?.large,
+                profile.viewer.data.Viewer.avatar?.medium,
+                profile.viewer.data.Viewer.picture,
+                "./404_square.png",
+              ]}
+            />
+            <img
+              class="auth-icon item-auth-icon rounded-circle"
+              src={isAniProfile(profile)
+                ? "./anilist_icon.png"
+                : "./myanimelist_icon.png"}
+              alt={isAniProfile(profile)
+                ? "Logged in with AniList"
+                : "Logged in with MyAnimeList"}
+              title={isAniProfile(profile)
+                ? "Logged in with AniList"
+                : "Logged in with MyAnimeList"}
+            />
+          </span>
+          <span class="text-wrap font-weight-semi-bold pr-5">{profileName}</span>
+        </button>
+        <div class="controls d-flex align-items-center flex-wrap ml-5 mr-10 py-5">
+          {#if confirmingRemove}
             <button
               type="button"
-              class="custom-switch bg-transparent border-0 z-1"
-              data-toggle="tooltip"
-              data-placement="left"
-              data-title="Sync List Entries"
-              use:click
+              class="btn btn-sm btn-danger mr-5 font-weight-bold"
+              aria-label="Confirm remove profile {profileName}"
+              use:click={() => handleRemoveClick(profile)}
             >
-              <input
-                type="checkbox"
-                id="sync-{profile.viewer.data.Viewer.id}"
-                checked={$sync.includes(profile.viewer.data.Viewer.id)}
-                use:click={() => toggleSync(profile)}
-              />
-              <label for="sync-{profile.viewer.data.Viewer.id}"><br /></label>
+              Remove
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm bg-dark text-white"
+              aria-label="Cancel remove profile {profileName}"
+              use:click={() => (confirmDropId = null)}
+            >
+              Cancel
             </button>
           {:else}
+            {#if !profile.reauth}
+              <div
+                class="custom-switch bg-transparent border-0 z-1"
+                data-toggle="tooltip"
+                data-placement="left"
+                data-title="Sync List Entries"
+              >
+                <input
+                  type="checkbox"
+                  id="sync-{profileId}"
+                  aria-label="Sync list entries for {profileName}"
+                  checked={$sync.includes(profileId)}
+                  on:change={() => toggleSync(profile)}
+                />
+                <label for="sync-{profileId}"><span class="sr-only">Sync list entries for {profileName}</span></label>
+              </div>
+            {:else}
+              <button
+                type="button"
+                class="button pa-button pt-5 pb-5 pl-5 pr-5 mr-10 bg-transparent border-0 rounded d-flex align-items-center justify-content-center z-1"
+                data-toggle="tooltip"
+                data-placement="left"
+                data-title="Authenticate"
+                aria-label="Re-authenticate {profileName}"
+                use:click={confirmMAL}
+              >
+                <ClockAlert size="2.2rem" />
+              </button>
+            {/if}
             <button
               type="button"
               class="button {profile.reauth
                 ? `pa-button`
-                : `p-button`} pt-5 pb-5 pl-5 pr-5 mr-15 bg-transparent border-0 d-flex align-items-center justify-content-center z-1"
+                : `p-button`} pt-5 pb-5 pl-5 pr-5 bg-transparent border-0 rounded d-flex align-items-center justify-content-center z-1"
               data-toggle="tooltip"
               data-placement="left"
-              data-title="Authenticate"
-              use:click={confirmMAL}
+              data-title="Remove profile"
+              aria-label="Remove profile {profileName}"
+              use:click={() => handleRemoveClick(profile)}
             >
-              <ClockAlert size="2.2rem" />
+              <LogOut size="2.2rem" />
             </button>
           {/if}
-          <button
-            type="button"
-            class="button {profile.reauth
-              ? `pa-button`
-              : `p-button`} pt-5 pb-5 pl-5 pr-5 bg-transparent border-0 rounded d-flex align-items-center justify-content-center z-1"
-            data-toggle="tooltip"
-            data-placement="left"
-            data-title="Logout"
-            use:click={() => dropProfile(profile)}
-          >
-            <LogOut size="2.2rem" />
-          </button>
         </div>
-      </button>
+      </div>
     {/each}
     {#if ($modal[modal.PROFILE]?.data || (!$currentProfile && $profiles.length <= 0)) && $profiles.length < 5}
       <div
-        class="box border-0 info d-flex flex-column {$currentProfile ||
+        class="box border-0 info d-flex flex-column align-items-center {$currentProfile ||
         $profiles.length > 0
-          ? `align-items-center`
-          : `bg-transparent pointer`}"
+          ? ``
+          : `bg-transparent`}"
         class:rounded-top-30={$profiles.length <= 0}
       >
-        {#if !$currentProfile && $profiles.length <= 0}
-          <h5 class="modal-title">Log In</h5>
-        {/if}
         <div
-          class="mb-10 d-flex justify-content-center flex-row"
-          class:mt-10={$currentProfile || $profiles.length > 0}
+          class="mb-10 d-flex justify-content-center flex-row mt-10"
         >
           <button
             class="btn anilist w-150 d-flex align-items-center justify-content-center"
@@ -253,7 +294,7 @@
             <img
               class="al-logo rounded pointer-events-none z-10"
               src="./anilist_logo.png"
-              alt="logo"
+              alt="AniList"
             />
           </button>
         </div>
@@ -266,7 +307,7 @@
             <img
               class="mal-logo rounded pointer-events-none"
               src="./myanimelist_logo.png"
-              alt="logo"
+              alt="MyAnimeList"
             />
           </button>
         </div>
@@ -335,8 +376,20 @@
   .auth-icon {
     position: absolute;
     height: 2rem;
-    margin-right: 15rem;
-    margin-bottom: 3rem;
+    width: 2rem;
+  }
+  .current-auth-icon {
+    bottom: 0.4rem;
+    right: 0.4rem;
+  }
+  .item-auth-icon {
+    bottom: 0.4rem;
+    left: 0.8rem;
+    height: 1.6rem;
+    width: 1.6rem;
+  }
+  .profile-switch {
+    min-width: 0;
   }
   @media (hover: hover) and (pointer: fine) {
     .box:hover:not(.info) {

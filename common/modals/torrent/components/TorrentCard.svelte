@@ -264,7 +264,23 @@
   }
 </script>
 
-<div class='card bg-dark p-15 d-flex mx-0 pointer mb-10 mt-0 position-relative scale rounded-3' class:not-reactive={!$reactive} class:glow={countdown > -1} role='button' tabindex='0' use:click={() => play(result)} on:contextmenu|preventDefault={() => copyToClipboard(result.uri, 'magnet URL')} title={result.parseObject.file_name}>
+<div
+  class='card bg-dark p-15 d-flex mx-0 pointer mb-10 mt-0 position-relative scale rounded-3'
+  class:not-reactive={!$reactive}
+  class:glow={countdown > -1}
+  role='button'
+  tabindex='0'
+  aria-label={`${getDisplayTitle(result)}, ${fastPrettyBytes(result.size)}, ${result.seeders} seeders`}
+  use:click={() => play(result)}
+  on:keydown={(event) => {
+    if (event.key === ' ' && event.target === event.currentTarget) {
+      event.preventDefault()
+      play(result)
+    }
+  }}
+  on:contextmenu|preventDefault={() => copyToClipboard(result.uri, 'magnet URL')}
+  title={result.parseObject.file_name}
+>
   <div class='position-absolute top-0 left-0 w-full h-full'>
     <div class='position-absolute w-full h-full overflow-hidden rounded-3' class:image-border={type === 'default'} >
       <SmartImage class='img-cover w-full h-full' images={[
@@ -282,7 +298,7 @@
     </div>
     <div class='position-absolute rounded-3 opacity-transition-hack' style='background: var(--torrent-card-gradient);' />
   </div>
-  <button type='button' tabindex='-1' class='position-absolute torrent-safe-area top-0 right-0 h-full w-50 bg-transparent border-0 shadow-none not-reactive z-0' use:click={() => {}}/>
+  <div aria-hidden='true' class='position-absolute torrent-safe-area top-0 right-0 h-full w-50 bg-transparent border-0 shadow-none not-reactive z-0' on:click|stopPropagation />
   <div class='d-flex pl-10 flex-column justify-content-between w-full h-auto position-relative' style='min-height: 10rem; min-width: 0;'>
     <div class='d-flex w-full'>
       {#if result.accuracy === 'high'}
@@ -331,20 +347,20 @@
         {/if}
         <div class='text-light d-flex align-items-center text-nowrap'>{since(new Date(result.date))}</div>
       </div>
-      <div class='secondary-metadata d-flex flex-wrap ml-auto justify-content-end'>
+      <div class='secondary-metadata d-flex flex-wrap gap-5 ml-auto justify-content-end'>
         {#if result.type === 'best'}
-          <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--success-color-very-dim); border-color: var(--success-color-light) !important; color: var(--success-color-light); margin-top: 0.15rem'>
+          <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--success-color-very-dim); border-color: var(--success-color-light) !important; color: var(--success-color-light);'>
             Best Release
           </div>
         {:else if result.type === 'alt'}
-          <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--danger-color-very-dim); border-color: var(--danger-color) !important; color: var(--danger-color); margin-top: 0.15rem'>
+          <div class='rounded px-15 py-5 border text-nowrap font-weight-bold d-flex align-items-center' style='background: var(--danger-color-very-dim); border-color: var(--danger-color) !important; color: var(--danger-color);'>
             Alt Release
           </div>
         {/if}
         {#await sanitiseTerms({ media, episode }, result.parseObject) then termObjects}
           {@const terms = termObjects?.map(term => term.term).filter((term, index, self) => index === self.findLastIndex(t => t.text === term.text))}
-          {#each terms as term, index}
-            <div class='rounded px-15 py-5 bg-very-dark text-nowrap text-white d-flex align-items-center' class:ml-10={index !== 0 || result.type === 'best' || result.type === 'alt'} style='margin-top: 0.15rem;'>
+          {#each terms as term}
+            <div class='rounded px-15 py-5 bg-very-dark text-nowrap text-white d-flex align-items-center'>
               {term.text}
             </div>
           {/each}

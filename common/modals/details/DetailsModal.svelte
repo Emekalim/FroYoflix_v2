@@ -304,8 +304,21 @@
       if (scrollGenres) scrollGenres.scrollLeft = 0;
     }
   }
-  function checkClose({ keyCode }) {
-    if (keyCode === 27) close();
+  function checkClose(event) {
+    if (event.key !== "Escape") return;
+    if (modal.focused && modal.focused !== modal.ANIME_DETAILS) return;
+    const target = event.target;
+    if (
+      target?.tagName === "INPUT" ||
+      target?.tagName === "TEXTAREA" ||
+      target?.tagName === "SELECT" ||
+      target?.isContentEditable
+    ) {
+      target.blur();
+      event.preventDefault();
+      return;
+    }
+    close();
   }
   function isCurrentPlayback(media, episode = null) {
     if ($nowPlaying?.display) return false;
@@ -358,6 +371,9 @@
     playMedia(media);
   }
   function getPlayButtonText(media) {
+    if (media?.status === "NOT_YET_RELEASED") {
+      return "Not Yet Released";
+    }
     if (media?.source !== "TMDB" && media?.mediaListEntry) {
       const { status, progress } = media.mediaListEntry;
       if (progress) {
@@ -513,7 +529,10 @@
   class:show={staticMedia}
   on:keydown={checkClose}
   tabindex="-1"
-  role="button"
+  role="dialog"
+  aria-modal="true"
+  aria-hidden={!staticMedia}
+  aria-labelledby={staticMedia ? "details-modal-title" : undefined}
   bind:this={_modal}
 >
   <div
@@ -524,6 +543,7 @@
       <button
         class="close pointer z-30 bg-dark-light top-20 right-0 position-fixed"
         type="button"
+        aria-label="Close details"
         use:click={() => close()}
       >
         &times;
@@ -576,6 +596,7 @@
               </div>
               <div class="pl-sm-20 ml-sm-20">
                 <h1
+                  id="details-modal-title"
                   class="font-weight-very-bold text-white select-all mb-0 font-scale-40"
                 >
                   {anilistClient.title(staticMedia)}
@@ -632,6 +653,7 @@
                 </div>
                 <div class="d-flex flex-row flex-wrap play">
                   <button
+                    type="button"
                     class="btn btn-lg btn-secondary w-250 text-dark font-weight-bold shadow-none border-0 d-flex align-items-center justify-content-center mr-20 mt-20"
                     use:click={() => play(media)}
                     disabled={staticMedia.status === "NOT_YET_RELEASED"}
@@ -647,6 +669,7 @@
                     {/if}
                     {#if Helper.isAniAuth()}
                       <button
+                        type="button"
                         class="btn bg-dark-light btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 mr-10"
                         data-toggle="tooltip"
                         data-placement="top"
@@ -654,6 +677,10 @@
                         data-title={media.isFavourite
                           ? "Unfavourite"
                           : "Favourite"}
+                        aria-label={media.isFavourite
+                          ? "Unfavourite"
+                          : "Favourite"}
+                        aria-pressed={!!media.isFavourite}
                         use:click={toggleFavourite}
                         disabled={!Helper.isAniAuth()}
                       >
@@ -677,12 +704,14 @@
                     {/if}
                     <TrailerModal {staticMedia} />
                     <button
+                      type="button"
                       class="btn bg-dark-light btn-lg btn-square d-none align-items-center justify-content-center shadow-none border-0 mr-10"
                       class:d-flex={staticMedia.id}
                       data-toggle="tooltip"
                       data-placement="top"
                       data-target-breakpoint="md"
                       data-title="Share to Clipboard"
+                      aria-label="Copy AniList link"
                       use:click={() =>
                         copyToClipboard(
                           `https://anilist.co/anime/${staticMedia.id}`,
@@ -701,12 +730,14 @@
                       />
                     </button>
                     <button
+                      type="button"
                       class="btn bg-dark-light btn-lg btn-square d-none align-items-center justify-content-center shadow-none border-0"
                       class:d-flex={staticMedia.idMal}
                       data-toggle="tooltip"
                       data-placement="top"
                       data-target-breakpoint="md"
                       data-title="Share to Clipboard"
+                      aria-label="Copy MyAnimeList link"
                       use:click={() =>
                         copyToClipboard(
                           `https://myanimelist.net/anime/${staticMedia.idMal}`,
@@ -726,11 +757,13 @@
                     </button>
                     {#if staticMedia?.source === "TMDB" && staticMedia?.tmdbId}
                       <button
+                        type="button"
                         class="btn bg-dark-light btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0 mr-10"
                         data-toggle="tooltip"
                         data-placement="top"
                         data-target-breakpoint="md"
                         data-title="TMDB Page"
+                        aria-label="Copy TMDB link"
                         use:click={() =>
                           copyToClipboard(
                             getTMDBUrl(
@@ -755,11 +788,13 @@
                       </button>
                       {#if tmdbExternalIds?.imdbId}
                         <button
+                          type="button"
                           class="btn bg-dark-light btn-lg btn-square d-flex align-items-center justify-content-center shadow-none border-0"
                           data-toggle="tooltip"
                           data-placement="top"
                           data-target-breakpoint="md"
                           data-title="IMDb Page"
+                          aria-label="Copy IMDb link"
                           use:click={() =>
                             copyToClipboard(
                               getIMDbUrl(tmdbExternalIds.imdbId),
@@ -835,8 +870,7 @@
             {/if}
             {#if episodeList?.length}
               <div
-                class="w-full d-flex d-lg-none flex-row align-items-center pt-20 mt-10 pointer"
-                aria-hidden="true"
+                class="w-full d-flex d-lg-none flex-row align-items-center pt-20 mt-10 position-relative"
               >
                 <hr class="w-full" />
                 <div
@@ -844,11 +878,17 @@
                   style="left: 50%; transform: translateX(-50%);"
                 >
                   {#if staticMedia?.source === "TMDB" && staticMedia?.format === "TV"}
-                    <span
-                      class="font-size-12 font-weight-semi-bold text-white text-nowrap"
-                      >Season:</span
+                    <label
+                      for="season-select-mobile"
+                      class="font-size-12 font-weight-semi-bold text-white text-nowrap mb-0"
+                      >Season:</label
                     >
-                    <select bind:value={seasonFilter} class="season-select">
+                    <select
+                      id="season-select-mobile"
+                      aria-label="Select Season"
+                      bind:value={seasonFilter}
+                      class="season-select"
+                    >
                       {#each Array.from({ length: staticMedia?.seasons || 1 }, (_, i) => i + 1) as season}
                         <option value={season}>{season}</option>
                       {/each}
@@ -861,14 +901,17 @@
                   {/if}
                 </div>
                 <hr class="w-full" />
-                <div
-                  class="ml-auto pl-20 font-size-12 more text-muted text-nowrap pr-20 pointer"
+                <button
+                  type="button"
+                  class="btn btn-sm bg-transparent border-0 shadow-none ml-auto pl-20 font-size-12 more text-muted text-nowrap pr-20 pointer"
+                  aria-label="Reverse episode order"
+                  aria-pressed={!episodeOrder}
                   use:click={() => {
                     episodeOrder = !episodeOrder;
                   }}
                 >
                   Reverse
-                </div>
+                </button>
               </div>
             {/if}
             <div class="col-lg-5 col-12 d-lg-none flex-column mt-20">
@@ -1012,12 +1055,15 @@
             </div>
           {/if}
           <button
+            type="button"
             class="close order pointer z-30 bg-dark-light position-absolute"
             class:d-none={!episodeList?.length}
             data-toggle="tooltip"
             data-placement="top"
             data-target-breakpoint="md"
             data-title="Reverse Episodes"
+            aria-label="Reverse episode order"
+            aria-pressed={!episodeOrder}
             use:click={() => {
               episodeOrder = !episodeOrder;
             }}

@@ -313,7 +313,10 @@
       </div>
     {/each}
   {:else if !episodeList.length}
-    <p class='text-muted px-20 py-20'>Episode details are unavailable.</p>
+    <div class='text-center px-20 py-20 my-20 rounded bg-dark-light' role='status'>
+      <div class='font-weight-semi-bold text-white mb-5'>No episodes available yet</div>
+      <div class='text-muted font-size-12'>Episode details could not be loaded for this title. Try again later or use Watch Now above.</div>
+    </div>
   {:else}
     {#each currentEpisodes as { zeroEpisode, episode, image, summary, rating, title, length, airdate, filler, dubAiring, seasonNumber, episodeNumber}, index}
       {@const nextDubAiring = currentEpisodes[episodeOrder ? index - 1 : index + 1]?.dubAiring}
@@ -330,7 +333,28 @@
         {@const largeCard = image}
         {@const resolvedHash = !localAvailability && ($completedTorrents || $seedingTorrents || $stagingTorrents || $loadedTorrent) && getHash(media?.id, { episode, client: true, batchGuess: true }, false, true)}
         <div class='w-full content-visibility-auto scale my-20' class:load-in={!loadScroll} class:opacity-half={completed} class:scale-target={target} class:px-20={!target} class:px-10={target} class:h-150={!SUPPORTS.isAndroid && largeCard} class:h-165={SUPPORTS.isAndroid && largeCard}>
-          <div role='button' tabindex='0' class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased || (unavailableLocal && !canSearchMissingLocal) ? `unreleased not-allowed` : `pointer`}' class:not-reactive={!$reactive} class:smallCard={!largeCard} class:android={SUPPORTS.isAndroid}  class:border={target || hasFiller} class:bg-black={completed} class:border-secondary={hasFiller} class:bg-dark-light={!completed} class:missing-local={unavailableLocal} use:click={() => { if (!unreleased) handleEpisodeClick(media, requestedEpisode, unavailableLocal, canSearchMissingLocal) }} on:contextmenu|preventDefault={() => { if (!(unreleased || unavailableLocal)) play(media, requestedEpisode, true) }}>
+          <div
+            role='button'
+            tabindex='0'
+            aria-label={`Episode ${episode}${resolvedTitle ? `: ${resolvedTitle}` : ''}${unreleased ? ' (Unreleased)' : unavailableLocal ? ' (Not in local library)' : ''}`}
+            class='episode-card rounded-2 w-full h-full overflow-hidden d-flex flex-xsm-column flex-row position-relative {unreleased || (unavailableLocal && !canSearchMissingLocal) ? `unreleased not-allowed` : `pointer`}'
+            class:not-reactive={!$reactive}
+            class:smallCard={!largeCard}
+            class:android={SUPPORTS.isAndroid}
+            class:border={target || hasFiller}
+            class:bg-black={completed}
+            class:border-secondary={hasFiller}
+            class:bg-dark-light={!completed}
+            class:missing-local={unavailableLocal}
+            use:click={() => { if (!unreleased) handleEpisodeClick(media, requestedEpisode, unavailableLocal, canSearchMissingLocal) }}
+            on:keydown={(event) => {
+              if (event.key === ' ' && event.target === event.currentTarget && !unreleased) {
+                event.preventDefault()
+                handleEpisodeClick(media, requestedEpisode, unavailableLocal, canSearchMissingLocal)
+              }
+            }}
+            on:contextmenu|preventDefault={() => { if (!(unreleased || unavailableLocal)) play(media, requestedEpisode, true) }}
+          >
             <div class="unreleased-overlay position-absolute top-0 left-0 right-0 h-full pointer-events-none rounded-2" class:d-none={!(unreleased || unavailableLocal)}/>
             {#if unavailableLocal}
               <div class='missing-local-label position-absolute top-0 left-0 right-0 z-1 d-flex justify-content-center pointer-events-none'>
@@ -406,10 +430,10 @@
                   Local version not available
                 {:else if dubAiring}
                   <div class='d-flex flex-row date-row'>
-                    <div class='mr-5 py-5 px-10 text-dark text-nowrap rounded-top rounded-left font-weight-bold' class:lg-label={image} class:bg-danger={dubAiring.delayed} class:bg-senary={!dubAiring.delayed}>
+                    <div class='mr-5 py-5 px-10 text-nowrap rounded-top rounded-left font-weight-bold' class:lg-label={image} class:bg-danger={dubAiring.delayed} class:text-white={dubAiring.delayed} class:bg-senary={!dubAiring.delayed} class:text-dark={!dubAiring.delayed}>
                       Dub: {dubAiring.text}
                     </div>
-                    <div class='py-5 px-10 text-dark text-nowrap rounded-top rounded-left font-weight-bold bg-septenary' class:lg-label={image} class:bg-danger={!airdate && dubAiring.delayed && !dubAiring.notPlanned}>
+                    <div class='py-5 px-10 text-white text-nowrap rounded-top rounded-left font-weight-bold bg-septenary' class:lg-label={image} class:bg-danger={!airdate && dubAiring.delayed && !dubAiring.notPlanned}>
                       Sub:
                       {#if airdate}
                         {since(new Date(airdate))}

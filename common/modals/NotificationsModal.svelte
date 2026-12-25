@@ -219,19 +219,20 @@
   IPC.emit('notification-unread', hasUnreadNotifications.value)
 </script>
 
-<SoftModal class='m-0 w-1000 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 py-30 pl-md-20 pr-md-30 mx-20 scrollbar-none' bind:showModal={$modal[modal.NOTIFICATIONS]} {close} id={modal.NOTIFICATIONS}>
+<SoftModal class='m-0 w-1000 mw-0 mh-full d-flex flex-column rounded bg-very-dark pt-0 py-30 pl-md-20 pr-md-30 mx-20 scrollbar-none' bind:showModal={$modal[modal.NOTIFICATIONS]} {close} id={modal.NOTIFICATIONS} ariaLabelledby='notifications-modal-title'>
   <div class='d-flex mt-30'>
-    <h3 class='mb-0 font-weight-bold text-white title mr-5 font-size-24 ml-20'>Notifications</h3>
-    <button type='button' class='btn btn-square ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mr-20 mr-md-0' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
+    <h3 id='notifications-modal-title' class='mb-0 font-weight-bold text-white title mr-5 font-size-24 ml-20'>Notifications</h3>
+    <button type='button' class='btn btn-square ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0 mr-20 mr-md-0' aria-label='Close notifications' use:click={close}><X size='1.7rem' strokeWidth='3'/></button>
   </div>
   <div class='input-group mt-10 long-input' class:d-none={!$notifications?.length}>
     <Search size='2.6rem' strokeWidth='2.5' class='position-absolute z-10 text-dark-light h-full pl-10 ml-20 pointer-events-none' />
     <input
         type='search'
-        class='form-control pl-40 ml-20 mr-30 bg-dark-very-light rounded-1 h-40 text-truncate'
+        class='form-control pl-40 mx-20 bg-dark-very-light rounded-1 h-40 text-truncate'
         autocomplete='off'
         spellcheck='false'
         data-option='search'
+        aria-label='Filter notifications'
         placeholder='Filter notifications by their titles' bind:value={searchText} on:input={(event) => updateSearch(event.target.value)} />
   </div>
   <div class='shadow-overlay' class:d-none={!$notifications?.length} />
@@ -250,8 +251,8 @@
         {@const completed = !announcement && !delayed && !notWatching && !behind && isValidNumber(notification.episode) && (media?.mediaListEntry?.status === 'COMPLETED' || (media?.mediaListEntry?.progress >= (!isValidNumber(notification.season) ? notification.episode : media?.episodes)))}
         {@const resolvedHash = getHash(notification.id, { episode: notification.episode, client: true }, false, true)}
         <div class='notification-item shadow-lg position-relative d-flex align-items-center mx-20 my-5 p-5 scale pointer' class:mt-10={index === 0} role='button' tabindex='0' class:not-reactive={!$reactive} class:read={notification.read} class:behind={(behind && !notWatching) || delayed} class:current={!behind && !notWatching && !repeating} class:repeating={!behind && !notWatching && repeating} class:not-watching={notWatching} class:completed={completed} class:announcement={announcement}
-             use:blurExit={ () => { if (notification.prompt) setTimeout(() => preventScroll(container.scrollTop, () => delete notification.prompt)) }}
-             use:hoverExit={() => { if (notification.prompt) setTimeout(() => preventScroll(container.scrollTop, () => delete notification.prompt)) }}
+             use:blurExit={ () => { if (notification.prompt && container) setTimeout(() => { if (container) preventScroll(container.scrollTop, () => delete notification.prompt) }) }}
+             use:hoverExit={() => { if (notification.prompt && container) setTimeout(() => { if (container) preventScroll(container.scrollTop, () => delete notification.prompt) }) }}
              use:click={() => {
                if (!behind || notification.prompt) preventScroll(container.scrollTop, () => { notification.read = true; delete notification.prompt; onclick(notification) })
                else preventScroll(container.scrollTop, () => notification.prompt = true)
@@ -259,22 +260,22 @@
              on:contextmenu|preventDefault={() => { notification.read = true; onclick(notification, true) }}>
           {#if notification.heroImg}
             <div class='position-absolute top-0 left-0 w-full h-full'>
-              <img src={notification.heroImg} alt='bannerImage' class='hero-img img-cover w-full h-full' />
+              <img src={notification.heroImg} alt='' class='hero-img img-cover w-full h-full' />
               <div class='position-absolute rounded-5 opacity-transition-hack' style='background: var(--notification-card-gradient);' />
             </div>
           {/if}
           <div class='rounded-5 d-flex justify-content-center align-items-center overflow-hidden mr-10 z-10 notification-icon-container'>
-            <img src={notification.icon || './404_cover.png'} alt='icon' class='notification-icon rounded-5 w-auto' />
+            <img src={notification.icon || './404_cover.png'} alt={notification.title} class='notification-icon rounded-5 w-auto' />
           </div>
           <div class='notification-content z-10 w-full'>
             <div class='d-flex'>
               <p class='notification-title overflow-hidden font-weight-bold my-0 mt-5 mr-10 font-scale-18 {SUPPORTS.isAndroid ? `line-clamp-1` : `line-clamp-2`}'>{notification.title}</p>
               <div class='ml-auto d-flex'>
-                <button type='button' tabindex='-1' class='position-absolute n-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 {notification.hash || resolvedHash ? `w-90` : `w-50`}' use:click={() => {}}/>
+                <div aria-hidden='true' class='position-absolute n-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 {notification.hash || resolvedHash ? `w-90` : `w-50`}' on:click|stopPropagation />
                 {#if notification.hash || resolvedHash}
                   <TorrentButton class='btn btn-square mr-5 z-1' hash={[...(notification.hash && notification.hash !== resolvedHash ? [notification.hash] : []), ...(resolvedHash ? [resolvedHash] : [])]} torrentID={notification.magnet} search={{ media: { id: notification.id }, episode: notification.episode }}/>
                 {/if}
-                <button type='button' class='read-button btn btn-square d-flex align-items-center justify-content-center z-1' class:not-allowed={completed} class:not-reactive={completed} use:click={() => { preventScroll(container.scrollTop, () => { notification.read = !notification.read; delete notification.prompt }) }}>
+                <button type='button' class='read-button btn btn-square d-flex align-items-center justify-content-center z-1' aria-label={notification.read ? 'Mark as unread' : 'Mark as read'} class:not-allowed={completed} class:not-reactive={completed} use:click={() => { preventScroll(container.scrollTop, () => { notification.read = !notification.read; delete notification.prompt }) }}>
                   {#if notification.read}
                     <MailOpen size='1.7rem' strokeWidth='3'/>
                   {:else}
@@ -292,7 +293,7 @@
                 {:else if notification.format === 'MOVIE'}
                   <span class='badge text-dark bg-undenary mr-5'>Movie</span>
                 {:else if !isValidNumber(notification.season)}
-                  {#if delayed}<span class='badge text-dark bg-denary mr-5'>Delayed</span>{/if}
+                  {#if delayed}<span class='badge text-white bg-denary mr-5'>Delayed</span>{/if}
                   <span class='badge text-dark bg-undenary mr-5'>{notification.episode != null && (Array.isArray(notification.episode) || isValidNumber(notification.episode)) ? `Episode ${Array.isArray(notification.episode) ? `${Number(notification.episode[0])} ~ ${Number(notification.episode[1])}` : Number(notification.episode)}` : `Batch`} </span>
                 {:else if isValidNumber(notification.season)}
                   <span class='badge text-dark bg-undenary mr-5'>Season {notification.season}</span>
@@ -300,7 +301,7 @@
                 {#if notification.dub}
                   <span class='badge text-dark bg-senary'>Dub</span>
                 {:else}
-                  <span class='badge text-dark bg-septenary'>Sub</span>
+                  <span class='badge text-white bg-septenary'>Sub</span>
                 {/if}
               </div>
             </div>
@@ -333,8 +334,8 @@
             <div class='d-flex'>
               <p class='notification-title overflow-hidden font-weight-bold my-0 mt-5 mr-10 font-scale-18 line-clamp-2'>{notification.title}</p>
               <div class='ml-auto d-flex'>
-                <button type='button' tabindex='-1' class='position-absolute n-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 w-50' use:click={() => {}}/>
-                <button type='button' class='read-button btn btn-square d-flex align-items-center justify-content-center z-1' use:click={() => { preventScroll(container.scrollTop, () => { notification.read = !notification.read }) }}>
+                <div aria-hidden='true' class='position-absolute n-safe-area top-0 right-0 h-50 bg-transparent border-0 shadow-none not-reactive z-1 w-50' on:click|stopPropagation />
+                <button type='button' class='read-button btn btn-square d-flex align-items-center justify-content-center z-1' aria-label={notification.read ? 'Mark as unread' : 'Mark as read'} use:click={() => { preventScroll(container.scrollTop, () => { notification.read = !notification.read }) }}>
                   {#if notification.read}
                     <MailOpen size='1.7rem' strokeWidth='3'/>
                   {:else}
@@ -347,7 +348,7 @@
             <div class='d-flex justify-content-between align-items-center mt-5'>
               <p class='font-size-10 text-muted my-0'>{since(new Date(notification.timestamp * 1000))}</p>
               <div>
-                <span class='badge text-dark bg-denary mr-5 text-capitalize'>{notification.severity || 'Info'}</span>
+                <span class='badge text-white bg-denary mr-5 text-capitalize'>{notification.severity || 'Info'}</span>
               </div>
             </div>
             <div class='position-absolute bd-highlight rounded-5 opacity-transition-hack' style='left: -.5rem' />

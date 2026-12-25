@@ -495,7 +495,7 @@
             return `Peer counts are up to date! All ${data.total} torrent${data.total === 1 ? "" : "s"} checked, no changes detected.`;
           if (data.changed === data.total)
             return `Successfully refreshed peer counts for ${data.total} torrent${data.total === 1 ? "" : "s"}!`;
-          return `Successfully refresh peer counts and found differences for ${data.changed} of ${data.total} torrent${data.total === 1 ? "" : "s"}`;
+          return `Successfully refreshed peer counts and found differences for ${data.changed} of ${data.total} torrent${data.total === 1 ? "" : "s"}.`;
         },
         error: (error) =>
           `Failed to scrape peer data: ${error?.message || "Please try again later."}`,
@@ -636,6 +636,7 @@
     <button
       type="button"
       class="btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0"
+      aria-label="Close release results"
       use:click={close}><X size="1.7rem" strokeWidth="3" /></button
     >
     <div class="position-absolute top-0 left-0 w-full h-full z--1">
@@ -683,7 +684,8 @@
       autocomplete="off"
       spellcheck="false"
       data-option="search"
-      placeholder="Filter torrents by text, or manually specify one by pasting a magnet link or torrent file"
+      aria-label="Filter releases or paste a magnet link or torrent file"
+      placeholder="Filter releases, or paste a magnet link / torrent file"
       bind:value={searchText}
     />
     <div
@@ -695,7 +697,10 @@
       <button
         type="button"
         class="options h-full bg-transparent shadow-none border-0 pointer p-0 pr-10 muted d-flex align-items-center"
-        title="More Options"><EllipsisVertical size="2rem" /></button
+        title="More Options"
+        aria-label="More options"
+        aria-haspopup="menu"
+        aria-expanded={$showOptions}><EllipsisVertical size="2rem" /></button
       >
       <div
         class="position-absolute visibility top-0 text-capitalize hm-40 text-nowrap bg-dark-very-light dmr-arrow d-flex flex-column"
@@ -790,9 +795,9 @@
   </div>
   <div class="row mt-10">
     <div
-      class="col-12 col-sm-6 d-flex align-items-center justify-content-center justify-content-sm-start"
+      class="col-12 col-sm-6 d-flex flex-wrap gap-5 align-items-center justify-content-center justify-content-sm-start"
     >
-      <div class="d-flex align-items-center mr-5" title="Toggle Autoplay">
+      <div class="d-flex align-items-center" title="Toggle Autoplay">
         <Timer
           size="2.75rem"
           class="position-absolute z-10 text-dark-light pl-10 pointer-events-none"
@@ -802,6 +807,7 @@
           class="form-control w-full bg-dark-very-light pointer control text-nowrap {!$settings.rssAutoplay
             ? `pl-15`
             : `px-25`}"
+          aria-pressed={$settings.rssAutoplay}
           use:click={() => autoPlayToggle()}
         >
           <span
@@ -817,7 +823,7 @@
         </button>
       </div>
       <div
-        class="d-flex align-items-center mr-5"
+        class="d-flex align-items-center"
         style="width: calc(5.2rem + {(String(episodeSearch).length <= 10
           ? String(episodeSearch).length
           : 10) * 1}rem) !important"
@@ -835,6 +841,7 @@
           class="form-control bg-dark-very-light pl-40 control"
           placeholder="5"
           step="1"
+          aria-label="Episode number"
           value={episodeSearch}
           on:input={episodeInput}
           disabled={(!search.episode && search.episode !== 0) || movie}
@@ -842,10 +849,10 @@
       </div>
     </div>
     <div
-      class="col-12 col-sm-6 d-flex align-items-center mt-5 justify-content-center mt-sm-0 justify-content-sm-end"
+      class="col-12 col-sm-6 d-flex flex-wrap gap-5 align-items-center mt-5 justify-content-center mt-sm-0 justify-content-sm-end"
     >
       <div
-        class="d-flex align-items-center mr-5"
+        class="d-flex align-items-center"
         data-toggle="tooltip"
         data-placement="top"
         data-title="Scrape Peer Data"
@@ -853,6 +860,7 @@
         <button
           type="button"
           class="btn btn-square bg-dark-very-light ml-auto d-flex align-items-center justify-content-center rounded-2 flex-shrink-0"
+          aria-label="Refresh peer counts"
           use:click={handleScrape}
           disabled={!$results?.resolved ||
             !$results?.torrents?.length ||
@@ -863,21 +871,22 @@
           /></button
         >
       </div>
-      <div class="d-flex align-items-center pr-5" title="Sorting Preference">
+      <div class="d-flex align-items-center" title="Sorting Preference">
         <ArrowDownWideNarrow
           size="2.75rem"
           class="position-absolute z-10 text-dark-light pl-10 pointer-events-none"
         />
         <select
           class="form-control w-full bg-dark-very-light pl-40 control"
+          aria-label="Sort releases"
           bind:value={$settings.torrentSort}
         >
-          <option value="seeders" selected>Seeders</option>
-          <option value="smallest" selected>Smallest</option>
-          <option value="new" selected>Newest</option>
-          <option value="old" selected>Oldest</option>
-          <option value="batch" selected>Batch</option>
-          <option value="best" selected>Best</option>
+          <option value="seeders">Seeders</option>
+          <option value="smallest">Smallest</option>
+          <option value="new">Newest</option>
+          <option value="old">Oldest</option>
+          <option value="batch">Batch</option>
+          <option value="best">Best</option>
         </select>
       </div>
       <div class="d-flex align-items-center" title="Video Quality">
@@ -887,9 +896,10 @@
         />
         <select
           class="form-control w-full bg-dark-very-light pl-40 control"
+          aria-label="Filter by video quality"
           bind:value={$settings.rssQuality}
         >
-          <option value="1080" selected>1080p</option>
+          <option value="1080">1080p</option>
           <option value="720">720p</option>
           <option value="540">540p</option>
           <option value="480">480p</option>
@@ -908,7 +918,7 @@
     {#if $results?.torrents?.length && !$results?.resolved && (!best || !Object.values(best)?.length)}
       <TorrentCardSk />
     {:else if $results?.torrents?.length}
-      {#if best}<TorrentCard
+      {#if best && (!searchText?.trim() || filterResults([best], searchText).length)}<TorrentCard
           type="best"
           countdown={$settings.rssAutoplay && $results?.resolved
             ? countdown
@@ -932,6 +942,13 @@
         {/each}
       {/if}
     {/if}
+    {#if searchText?.trim() && $results?.resolved && !filterResults(lookup, searchText)?.length && !filterResults(lookupHidden, searchText)?.length}
+      <div class="text-center py-20 my-20 rounded bg-dark" role="status">
+        <div class="font-weight-semi-bold text-white mb-5">No matching releases</div>
+        <div class="text-muted font-size-12 mb-10">No results match "{searchText.trim()}".</div>
+        <button type="button" class="btn btn-sm btn-secondary" on:click={() => (searchText = "")}>Clear Filter</button>
+      </div>
+    {/if}
     {#each filterResults(lookup, searchText) as result}
       {#if best?.uri !== result.uri && best?.hash !== result.hash && (!lastMagnet || result.uri !== lastMagnet.uri || result.hash !== lastMagnet.hash || (result.seeders ?? 0) <= 1)}
         <TorrentCard
@@ -948,6 +965,7 @@
         class="mb-10 control bd-highlight h-50 btn w-full p-5 rounded-3 d-flex align-items-center font-size-16 font-weight-semi-bold overflow-hidden"
         class:bg-dark={!viewHidden}
         class:bg-primary={viewHidden}
+        aria-expanded={viewHidden}
         use:click={() => {
           viewHidden = !viewHidden;
         }}
