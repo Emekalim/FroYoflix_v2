@@ -107,7 +107,7 @@
       genre_not: [],
       tag: [],
       tag_not: [],
-      format: $search?.scheduleList ? ['Anime'] : [],
+      format: [],
       format_not: [],
       status: [],
       status_not: [],
