@@ -49,12 +49,14 @@
   import { capitalize, defaults } from '@/modules/util.js'
   import { onDestroy } from 'svelte'
   import {
+    cancelAutoInstall,
     checkForUpdates,
     dismissUpdate,
     downloadUpdate,
     getUpdaterPrimaryAction,
     getUpdaterStatusMessage,
     installUpdate,
+    setAutoInstallEnabled,
     updaterState
   } from '@/modules/updater.js'
   import {
@@ -119,9 +121,25 @@
     debugPrev = value
   })
 
+  let updaterNow = Date.now()
+  let updaterCountdownTimer = null
+
+  $: if ($updaterState.autoInstallPending && $updaterState.autoInstallDeadline > 0) {
+    if (!updaterCountdownTimer) {
+      updaterNow = Date.now()
+      updaterCountdownTimer = setInterval(() => {
+        updaterNow = Date.now()
+      }, 250)
+    }
+  } else if (updaterCountdownTimer) {
+    clearInterval(updaterCountdownTimer)
+    updaterCountdownTimer = null
+  }
+
   onDestroy(() => {
     unsubscribeDebug()
     IPC.off('device-info', writeAppInfo)
+    clearInterval(updaterCountdownTimer)
   })
 
   function writeAppInfo (info) {
@@ -249,7 +267,7 @@
     {@const action = getUpdaterPrimaryAction($updaterState)}
     <div class='d-flex flex-column'>
       <span class='text-nowrap'>{version ? `Current version: v${version}` : ``}</span>
-      <span class='text-muted mt-5'>{getUpdaterStatusMessage($updaterState)}</span>
+      <span class='text-muted mt-5'>{getUpdaterStatusMessage($updaterState, updaterNow)}</span>
       <div class='d-flex flex-column flex-md-row mt-10'>
         <button
           type='button'
@@ -267,8 +285,39 @@
           View Release Notes
         </button>
       </div>
+      {#if VERSION.platform === 'win32'}
+        {#if $updaterState.autoInstallSupported}
+          <div class='d-flex align-items-center mt-10'>
+            <div class='custom-switch'>
+              <input
+                type='checkbox'
+                id='updater-auto-install'
+                checked={$updaterState.autoInstallEnabled}
+                on:change={(event) => setAutoInstallEnabled(event.currentTarget.checked)}
+              />
+              <label for='updater-auto-install'>Auto-install downloaded updates</label>
+            </div>
+          </div>
+          <span class='text-muted font-size-12 mt-5'>
+            Automatically installs and restarts after an update finishes downloading (waits until you leave the player).
+          </span>
+        {:else}
+          <span class='text-muted font-size-12 mt-10'>
+            Auto-install is unavailable in the portable Windows build. Use the installer build for in-place updates.
+          </span>
+        {/if}
+      {/if}
       {#if $updaterState.phase === 'available' || $updaterState.phase === 'downloaded'}
         <div class='d-flex flex-column flex-md-row'>
+          {#if $updaterState.autoInstallPending}
+            <button
+              type='button'
+              use:click={() => cancelAutoInstall()}
+              class='btn btn-link text-danger text-left px-0 mt-5 mr-md-10'
+            >
+              Cancel Auto-Install
+            </button>
+          {/if}
           <button
             type='button'
             use:click={() => dismissUpdate('remind-later')}

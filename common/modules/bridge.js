@@ -31,5 +31,8 @@ export const UPDATER = window.updater || {
   checkForUpdates: noopAsyncBool,
   downloadUpdate: noopAsyncBool,
   installUpdate: noopAsyncBool,
-  dismiss: noopAsyncBool
+  dismiss: noopAsyncBool,
+  setAutoInstallEnabled: noopAsyncBool,
+  cancelAutoInstall: noopAsyncBool,
+  setAutoInstallDeferred: noopAsyncBool
 }

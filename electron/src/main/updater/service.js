@@ -9,9 +9,15 @@ import {
   normalizeError,
   UPDATE_PHASES
 } from './state.js'
-import { resolveAvailablePhase, resurfaceDismissedState } from './policy.js'
+import {
+  canAutoInstallPlatform,
+  resolveAvailablePhase,
+  resurfaceDismissedState,
+  shouldAutoInstallOnDownload
+} from './policy.js'
 
 const SKIPPED_VERSION_KEY = 'updaterSkippedVersion'
+const AUTO_INSTALL_KEY = 'updaterAutoInstall'
 const STATE_EVENT = 'updater:state-changed'
 const DEV_ENABLE_ENV = 'FROYO_FORCE_DEV_UPDATES'
 const DEV_SIMULATE_ENV = 'FROYO_SIMULATE_DEV_UPDATE'
@@ -54,9 +60,12 @@ export default class UpdaterService {
     this.config = { ...DEFAULT_UPDATE_CONFIG, ...config }
     this.devUpdatesEnabled = development && isTruthyEnv(process.env[DEV_ENABLE_ENV])
     this.devSimulationEnabled = this.devUpdatesEnabled && isTruthyEnv(process.env[DEV_SIMULATE_ENV])
+    const autoInstallSupported = this.isAutoInstallSupported()
     this.state = createUpdaterState({
       currentVersion: app.getVersion(),
-      channel: this.config.channel
+      channel: this.config.channel,
+      autoInstallSupported,
+      autoInstallEnabled: autoInstallSupported && Boolean(store.get(AUTO_INSTALL_KEY))
     })
 
     autoUpdater.autoDownload = false
@@ -75,6 +84,9 @@ export default class UpdaterService {
   state
   currentUpdateInfo = null
   sessionDeferredVersion = ''
+  autoInstallCancelledVersion = ''
+  autoInstallDeferred = false
+  autoInstallTimeout = null
   checkInFlight = false
   installRequested = false
   pollInterval = null
@@ -90,6 +102,137 @@ export default class UpdaterService {
 
   shouldUseExternalMacDownloadFlow() {
     return Boolean(this.config.useExternalMacDownloadFlow && process.platform === 'darwin')
+  }
+
+  isAutoInstallSupported() {
+    return Boolean(this.config.allowAutoInstall ?? canAutoInstallPlatform())
+  }
+
+  isAutoInstallEnabled() {
+    return this.isAutoInstallSupported() && Boolean(store.get(AUTO_INSTALL_KEY))
+  }
+
+  isAutoInstallDeferred() {
+    return Boolean(this.autoInstallDeferred || this.window?.isFullScreen?.())
+  }
+
+  clearAutoInstallTimer() {
+    clearTimeout(this.autoInstallTimeout)
+    this.autoInstallTimeout = null
+  }
+
+  setAutoInstallEnabled(enabled) {
+    if (!this.isAutoInstallSupported()) return false
+    const nextEnabled = Boolean(enabled)
+    store.set(AUTO_INSTALL_KEY, nextEnabled)
+    this.autoInstallCancelledVersion = ''
+    if (!nextEnabled) {
+      this.clearAutoInstallTimer()
+      this.setState({
+        autoInstallEnabled: false,
+        autoInstallPending: false,
+        autoInstallDeadline: 0
+      })
+      return true
+    }
+
+    this.setState({ autoInstallEnabled: true })
+    this.maybeScheduleAutoInstall()
+    return true
+  }
+
+  cancelAutoInstall() {
+    const wasPending = this.state.autoInstallPending || Boolean(this.autoInstallTimeout)
+    this.clearAutoInstallTimer()
+    if (this.state.targetVersion) {
+      this.autoInstallCancelledVersion = this.state.targetVersion
+    }
+    this.setState({
+      autoInstallPending: false,
+      autoInstallDeadline: 0
+    })
+    return wasPending
+  }
+
+  setAutoInstallDeferred(deferred) {
+    this.autoInstallDeferred = Boolean(deferred)
+    if (this.destroyed || this.installRequested) return false
+
+    if (this.state.phase !== UPDATE_PHASES.DOWNLOADED || !this.state.canInstall) {
+      return false
+    }
+
+    if (this.state.autoInstallPending) {
+      if (this.isAutoInstallDeferred()) {
+        if (this.autoInstallTimeout || this.state.autoInstallDeadline !== 0) {
+          this.clearAutoInstallTimer()
+          this.setState({
+            autoInstallPending: true,
+            autoInstallDeadline: 0
+          })
+        }
+      } else if (!this.autoInstallTimeout) {
+        this.startAutoInstallCountdown()
+      }
+      return true
+    }
+
+    return this.maybeScheduleAutoInstall()
+  }
+
+  startAutoInstallCountdown() {
+    this.clearAutoInstallTimer()
+    const delayMs = Math.max(0, Number(this.config.autoInstallDelayMs) || 0)
+    const deadline = Date.now() + delayMs
+    this.setState({
+      autoInstallPending: true,
+      autoInstallDeadline: deadline
+    })
+    this.autoInstallTimeout = setTimeout(() => {
+      this.autoInstallTimeout = null
+      if (this.destroyed || !this.state.autoInstallPending) return
+      if (this.isAutoInstallDeferred()) {
+        this.setState({
+          autoInstallPending: true,
+          autoInstallDeadline: 0
+        })
+        return
+      }
+      if (!this.isAutoInstallEnabled()) {
+        this.setState({
+          autoInstallPending: false,
+          autoInstallDeadline: 0
+        })
+        return
+      }
+      this.installUpdate()
+    }, delayMs)
+    this.autoInstallTimeout.unref?.()
+  }
+
+  maybeScheduleAutoInstall() {
+    const eligible = shouldAutoInstallOnDownload({
+      supported: this.isAutoInstallSupported(),
+      enabled: this.isAutoInstallEnabled(),
+      phase: this.state.phase,
+      canInstall: this.state.canInstall,
+      installRequested: this.installRequested,
+      cancelledVersion: this.autoInstallCancelledVersion,
+      targetVersion: this.state.targetVersion
+    })
+    if (!eligible) return false
+
+    if (this.isAutoInstallDeferred()) {
+      this.clearAutoInstallTimer()
+      this.setState({
+        autoInstallPending: true,
+        autoInstallDeadline: 0
+      })
+      return true
+    }
+
+    this.startAutoInstallCountdown()
+    return true
   }
 
   getDownloadUrl(info = this.currentUpdateInfo) {
@@ -151,11 +294,15 @@ export default class UpdaterService {
 
     autoUpdater.on('update-downloaded', (info) => {
       this.currentUpdateInfo = info || this.currentUpdateInfo
+      const targetVersion = info?.version || this.state.targetVersion
+      if (this.autoInstallCancelledVersion && this.autoInstallCancelledVersion !== targetVersion) {
+        this.autoInstallCancelledVersion = ''
+      }
       this.setState({
         phase: UPDATE_PHASES.DOWNLOADED,
-        targetVersion: info?.version || this.state.targetVersion,
+        targetVersion,
         downloadProgress: 100,
-        releaseNotesUrl: getReleaseNotesUrl(info?.version || this.state.targetVersion, this.config.releasesBaseUrl),
+        releaseNotesUrl: getReleaseNotesUrl(targetVersion, this.config.releasesBaseUrl),
         releaseDate: info?.releaseDate || this.state.releaseDate || '',
         dismissedVersion: '',
         downloadUrl: this.getDownloadUrl(info || this.currentUpdateInfo),
@@ -164,6 +311,7 @@ export default class UpdaterService {
         canDownload: false,
         canInstall: true
       })
+      this.maybeScheduleAutoInstall()
     })
 
     autoUpdater.on('error', (error) => {
@@ -185,6 +333,9 @@ export default class UpdaterService {
     ipcMain.handle('updater:download-update', () => this.downloadUpdate())
     ipcMain.handle('updater:install-update', () => this.installUpdate())
     ipcMain.handle('updater:dismiss', (event, options) => this.dismiss(options))
+    ipcMain.handle('updater:set-auto-install-enabled', (event, enabled) => this.setAutoInstallEnabled(enabled))
+    ipcMain.handle('updater:cancel-auto-install', () => this.cancelAutoInstall())
+    ipcMain.handle('updater:set-auto-install-deferred', (event, deferred) => this.setAutoInstallDeferred(deferred))
   }
 
   start() {
@@ -207,6 +358,7 @@ export default class UpdaterService {
     clearInterval(this.pollInterval)
     clearTimeout(this.simulatedDownloadTimeout)
     clearTimeout(this.simulatedInstallTimeout)
+    this.clearAutoInstallTimer()
   }
 
   getState() {
@@ -322,6 +474,8 @@ export default class UpdaterService {
   installUpdate() {
     if (this.destroyed || this.state.phase !== UPDATE_PHASES.DOWNLOADED || !this.state.canInstall || this.installRequested) return false
 
+    this.clearAutoInstallTimer()
+
     if (this.devSimulationEnabled) {
       return this.runSimulatedInstall()
     }
@@ -331,7 +485,9 @@ export default class UpdaterService {
       phase: UPDATE_PHASES.INSTALLING,
       error: null,
       canDownload: false,
-      canInstall: false
+      canInstall: false,
+      autoInstallPending: false,
+      autoInstallDeadline: 0
     })
     this.onInstallRequested?.()
     return true
@@ -348,6 +504,9 @@ export default class UpdaterService {
   dismiss({ kind } = {}) {
     if (!this.state.targetVersion) return false
 
+    this.clearAutoInstallTimer()
+    this.autoInstallCancelledVersion = this.state.targetVersion
+
     if (kind === 'skip-version') {
       store.set(SKIPPED_VERSION_KEY, this.state.targetVersion)
       this.sessionDeferredVersion = ''
@@ -356,7 +515,9 @@ export default class UpdaterService {
         dismissedVersion: this.state.targetVersion,
         error: null,
         canDownload: false,
-        canInstall: false
+        canInstall: false,
+        autoInstallPending: false,
+        autoInstallDeadline: 0
       })
       return true
     }
@@ -368,7 +529,9 @@ export default class UpdaterService {
         dismissedVersion: this.state.targetVersion,
         error: null,
         canDownload: this.state.canDownload,
-        canInstall: this.state.canInstall
+        canInstall: this.state.canInstall,
+        autoInstallPending: false,
+        autoInstallDeadline: 0
       })
       return true
     }
@@ -461,6 +624,9 @@ export default class UpdaterService {
         })
 
         if (percent >= 100) {
+          if (this.autoInstallCancelledVersion && this.autoInstallCancelledVersion !== this.state.targetVersion) {
+            this.autoInstallCancelledVersion = ''
+          }
           this.setState({
             phase: UPDATE_PHASES.DOWNLOADED,
             downloadProgress: 100,
@@ -470,6 +636,7 @@ export default class UpdaterService {
             canDownload: false,
             canInstall: true
           })
+          this.maybeScheduleAutoInstall()
           resolve(true)
           return
         }
@@ -486,7 +653,9 @@ export default class UpdaterService {
       phase: UPDATE_PHASES.INSTALLING,
       error: null,
       canDownload: false,
-      canInstall: false
+      canInstall: false,
+      autoInstallPending: false,
+      autoInstallDeadline: 0
     })
 
     this.simulatedInstallTimeout = setTimeout(() => {
@@ -494,6 +663,7 @@ export default class UpdaterService {
       const installedVersion = this.state.targetVersion || this.state.currentVersion
       this.currentUpdateInfo = null
       this.sessionDeferredVersion = ''
+      this.autoInstallCancelledVersion = ''
       store.delete?.(SKIPPED_VERSION_KEY)
       this.setState({
         phase: UPDATE_PHASES.IDLE,
@@ -507,7 +677,9 @@ export default class UpdaterService {
         manualDownloadOnly: false,
         error: null,
         canDownload: false,
-        canInstall: false
+        canInstall: false,
+        autoInstallPending: false,
+        autoInstallDeadline: 0
       })
     }, DEV_UPDATE_DEFAULT_DELAY_MS * 3)
 

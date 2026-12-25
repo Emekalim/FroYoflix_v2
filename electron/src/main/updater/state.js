@@ -20,14 +20,18 @@ export const DEFAULT_UPDATE_CONFIG = Object.freeze({
   allowPrerelease: false,
   initialCheckDelayMs: 2_500,
   checkIntervalMs: 300_000,
+  autoInstallDelayMs: 10_000,
   releasesBaseUrl: 'https://github.com/Emekalim/FroYoflix_v2/releases',
   // Temporary workaround for unsigned macOS builds until Developer ID signing is in place.
-  useExternalMacDownloadFlow: process.platform === 'darwin'
+  useExternalMacDownloadFlow: process.platform === 'darwin',
+  allowAutoInstall: undefined
 })
 
 export function createUpdaterState({
   currentVersion = '',
-  channel = DEFAULT_UPDATE_CONFIG.channel
+  channel = DEFAULT_UPDATE_CONFIG.channel,
+  autoInstallSupported = false,
+  autoInstallEnabled = false
 } = {}) {
   return {
     phase: UPDATE_PHASES.IDLE,
@@ -43,7 +47,11 @@ export function createUpdaterState({
     error: null,
     manualCheckInFlight: false,
     canDownload: false,
-    canInstall: false
+    canInstall: false,
+    autoInstallSupported,
+    autoInstallEnabled,
+    autoInstallPending: false,
+    autoInstallDeadline: 0
   }
 }
 

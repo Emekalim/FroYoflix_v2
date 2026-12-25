@@ -3,6 +3,7 @@ import { SUPPORTS } from '@/modules/support.js'
 import { IPC, UPDATER } from '@/modules/bridge.js'
 export {
   createDefaultUpdaterState,
+  getAutoInstallRemainingSeconds,
   getUpdaterPrimaryAction,
   getUpdaterStatusMessage,
   shouldShowUpdateModal,
@@ -47,4 +48,19 @@ export async function installUpdate() {
 export async function dismissUpdate(kind) {
   if (SUPPORTS.isAndroid) return false
   return UPDATER.dismiss({ kind })
+}
+
+export async function setAutoInstallEnabled(enabled) {
+  if (SUPPORTS.isAndroid) return false
+  return UPDATER.setAutoInstallEnabled(Boolean(enabled))
+}
+
+export async function cancelAutoInstall() {
+  if (SUPPORTS.isAndroid) return false
+  return UPDATER.cancelAutoInstall()
+}
+
+export async function setAutoInstallDeferred(deferred) {
+  if (SUPPORTS.isAndroid) return false
+  return UPDATER.setAutoInstallDeferred(Boolean(deferred))
 }

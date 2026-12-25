@@ -50,7 +50,10 @@ contextBridge.exposeInMainWorld('updater', {
   checkForUpdates: (options) => ipcRenderer.invoke('updater:check-for-updates', options),
   downloadUpdate: () => ipcRenderer.invoke('updater:download-update'),
   installUpdate: () => ipcRenderer.invoke('updater:install-update'),
-  dismiss: (options) => ipcRenderer.invoke('updater:dismiss', options)
+  dismiss: (options) => ipcRenderer.invoke('updater:dismiss', options),
+  setAutoInstallEnabled: (enabled) => ipcRenderer.invoke('updater:set-auto-install-enabled', enabled),
+  cancelAutoInstall: () => ipcRenderer.invoke('updater:cancel-auto-install'),
+  setAutoInstallDeferred: (deferred) => ipcRenderer.invoke('updater:set-auto-install-deferred', deferred)
 })
 
 let _ports
